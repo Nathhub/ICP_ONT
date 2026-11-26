@@ -9,3 +9,7 @@ stringr
 forcats
 lubridate
 ggVennDiagram
+data.table
+futile.logger
+VennDiagram
+knitr

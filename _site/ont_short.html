@@ -129,13 +129,9 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   </ul></li>
   <li><a href="#coi-taxonomic-assignment" id="toc-coi-taxonomic-assignment" class="nav-link" data-scroll-target="#coi-taxonomic-assignment">COI taxonomic assignment</a>
   <ul class="collapse">
-  <li><a href="#classification-success" id="toc-classification-success" class="nav-link" data-scroll-target="#classification-success">Classification success</a></li>
-  <li><a href="#classification-overlap" id="toc-classification-overlap" class="nav-link" data-scroll-target="#classification-overlap">Classification overlap</a></li>
-  <li><a href="#agreement-between-databases" id="toc-agreement-between-databases" class="nav-link" data-scroll-target="#agreement-between-databases">Agreement between databases</a></li>
-  <li><a href="#vertebrate-assignments" id="toc-vertebrate-assignments" class="nav-link" data-scroll-target="#vertebrate-assignments">Vertebrate assignments</a></li>
-  <li><a href="#conclusion" id="toc-conclusion" class="nav-link" data-scroll-target="#conclusion">Conclusion</a></li>
-  <li><a href="#optimisation-of-the-midori2-coi-reference-database" id="toc-optimisation-of-the-midori2-coi-reference-database" class="nav-link" data-scroll-target="#optimisation-of-the-midori2-coi-reference-database">Optimisation of the MIDORI2 COI reference database</a></li>
-  <li><a href="#evaluation-of-midori2-for-coi-taxonomic-assignment" id="toc-evaluation-of-midori2-for-coi-taxonomic-assignment" class="nav-link" data-scroll-target="#evaluation-of-midori2-for-coi-taxonomic-assignment">Evaluation of MIDORI2 for COI taxonomic assignment</a></li>
+  <li><a href="#evaluation-and-selection-of-coi-reference-databases" id="toc-evaluation-and-selection-of-coi-reference-databases" class="nav-link" data-scroll-target="#evaluation-and-selection-of-coi-reference-databases">Evaluation and selection of COI reference databases</a></li>
+  <li><a href="#comparison-of-taxonomic-assignments" id="toc-comparison-of-taxonomic-assignments" class="nav-link" data-scroll-target="#comparison-of-taxonomic-assignments">Comparison of taxonomic assignments</a></li>
+  <li><a href="#final-coi-taxonomic-assignment" id="toc-final-coi-taxonomic-assignment" class="nav-link" data-scroll-target="#final-coi-taxonomic-assignment">Final COI taxonomic assignment</a></li>
   <li><a href="#a-useful-comparison-with-the-illumina-dataset" id="toc-a-useful-comparison-with-the-illumina-dataset" class="nav-link" data-scroll-target="#a-useful-comparison-with-the-illumina-dataset">A useful comparison with the Illumina dataset</a></li>
   </ul></li>
   </ul></li>
@@ -452,132 +448,129 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <section id="coi-taxonomic-assignment" class="level2">
 <h2 class="anchored" data-anchor-id="coi-taxonomic-assignment">COI taxonomic assignment</h2>
 <p>Taxonomic assignment of the 3,079 COI OTUs was performed using DADA2 <code>assignTaxonomy()</code> against three reference databases: <strong>eKOI, MZG and MIDORI2</strong>.</p>
-<section id="classification-success" class="level3">
-<h3 class="anchored" data-anchor-id="classification-success">Classification success</h3>
-<table class="caption-top table">
-<thead>
-<tr class="header">
-<th style="text-align: left;">Database</th>
-<th style="text-align: right;">Classified OTUs</th>
-<th style="text-align: right;">OTUs (%)</th>
-<th style="text-align: right;">Reads (%)</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td style="text-align: left;">eKOI</td>
-<td style="text-align: right;">399</td>
-<td style="text-align: right;">13.0</td>
-<td style="text-align: right;">22.0</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">MZG</td>
-<td style="text-align: right;">333</td>
-<td style="text-align: right;">10.8</td>
-<td style="text-align: right;">16.8</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">MIDORI2</td>
-<td style="text-align: right;">116</td>
-<td style="text-align: right;">3.8</td>
-<td style="text-align: right;">4.7</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;"><strong>Combined</strong></td>
-<td style="text-align: right;"><strong>542</strong></td>
-<td style="text-align: right;"><strong>17.6</strong></td>
-<td style="text-align: right;">—</td>
-</tr>
-</tbody>
-</table>
-<p>eKOI provided the highest genus-level classification coverage. MZG contributed 131 additional OTUs not classified by eKOI, while MIDORI2 contributed only 12 OTUs not classified by either database. Combining all three databases increased the number of genus-classified OTUs to 542 (17.6%), leaving 2,537 OTUs (82.4%) unclassified.</p>
+<ul>
+<li><strong>eKOI</strong>: Curated for broad eukaryotic diversity, particularly protists and microalgae.</li>
+<li><strong>MZG</strong> (MetaZooGene): Focused on marine biodiversity, particularly zooplankton and other metazoans.</li>
+<li><strong>MIDORI2</strong>: Comprehensive GenBank-derived mitochondrial database.</li>
+</ul>
+<section id="evaluation-and-selection-of-coi-reference-databases" class="level3">
+<h3 class="anchored" data-anchor-id="evaluation-and-selection-of-coi-reference-databases">Evaluation and selection of COI reference databases</h3>
+<p>COI taxonomic assignments were compared across eKOI, MZG and MIDORI2. Initial DADA2 classifications using MIDORI2 showed poor agreement with the other databases, including biologically implausible assignments. Three vertebrate OTUs (215 reads; 0.0024% of total reads) were independently identified by BLASTn as <em>Homo sapiens</em> and <em>Ovis aries</em>, suggesting possible low-level contamination.</p>
+<p>MIDORI2 was optimised for the mlCOIintF/jgHCO2198 amplicon by requiring the forward primer, trimming the reverse primer when detected and retaining references of 100–330 bp (truncating longer sequences). This retained 2.95 million references (91.8%), compared with only 8.0% when requiring both primers. Nevertheless, DADA2 incorrectly classified many OTUs as Arthropoda. VSEARCH confirmed biologically consistent MIDORI2 matches for six investigated OTUs, supporting the use of VSEARCH/LCA instead of DADA2 for MIDORI2.</p>
 </section>
-<section id="classification-overlap" class="level3">
-<h3 class="anchored" data-anchor-id="classification-overlap">Classification overlap</h3>
+<section id="comparison-of-taxonomic-assignments" class="level3">
+<h3 class="anchored" data-anchor-id="comparison-of-taxonomic-assignments">Comparison of taxonomic assignments</h3>
+<p>Of the 3,079 COI OTUs, 398 (12.9%), 331 (10.8%) and 285 (9.3%) were assigned at genus level by eKOI, MZG and MIDORI2-VSEARCH, respectively. Together, the databases assigned 570 OTUs (18.5%). Among the 124 OTUs assigned by all three databases, genus agreement increased from 62.1% to 83.9% after accounting for nomenclatural differences (<em>Pseudo-nitzschia</em> spelling and treating <em>Paramoeba</em> and <em>Neoparamoeba</em> as equivalent for comparison).</p>
 <div class="cell">
 <div class="cell-output-display">
-<div id="fig-coi-venn" class="quarto-float quarto-figure quarto-figure-center anchored">
+<div id="fig-coi-rank-coverage" class="quarto-float quarto-figure quarto-figure-center anchored">
 <figure class="quarto-float quarto-float-fig figure">
-<div aria-describedby="fig-coi-venn-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-<img src="ont_short_files/figure-html/fig-coi-venn-1.png" class="img-fluid figure-img" width="672">
+<div aria-describedby="fig-coi-rank-coverage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="ont_short_files/figure-html/fig-coi-rank-coverage-1.png" class="img-fluid figure-img" width="672">
 </div>
-<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-coi-venn-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Figure&nbsp;1: Overlap of genus-level COI taxonomic assignments across eKOI, MZG and MIDORI2.
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-coi-rank-coverage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;1: Percentage of COI reads assigned at each taxonomic rank by each reference database and by any database combined.
 </figcaption>
 </figure>
 </div>
 </div>
 </div>
-<p>The three databases showed partial complementarity, but their assignments were not always consistent.</p>
+<div class="cell">
+<div class="cell-output-display">
+<div id="fig-coi-genus-venn" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-coi-genus-venn-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="ont_short_files/figure-html/fig-coi-genus-venn-1.png" class="img-fluid figure-img" width="672">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-coi-genus-venn-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;2: Overlap in genus-level COI OTU assignments across eKOI, MZG and MIDORI2.
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
 </section>
-<section id="agreement-between-databases" class="level3">
-<h3 class="anchored" data-anchor-id="agreement-between-databases">Agreement between databases</h3>
-<table class="caption-top table">
+<section id="final-coi-taxonomic-assignment" class="level3">
+<h3 class="anchored" data-anchor-id="final-coi-taxonomic-assignment">Final COI taxonomic assignment</h3>
+<p>Assignments were integrated using group-specific database priorities: eKOI for protists and microalgae, MZG for metazoans, and MIDORI2-VSEARCH for other taxa. Broad groups were determined by majority vote, with eKOI, MZG and MIDORI2 used in that order to break ties. Genus-level assignments were preferred; otherwise, the deepest available lineage was selected. The complete lineage from one database was retained to avoid taxonomic inconsistencies. MIDORI2 was prioritised for the previously investigated <em>Skeletonema</em>/<em>Minidiscus</em> discrepancy. All OTUs were retained, including unassigned OTUs, and broad-group conflicts were recorded for quality control.</p>
+<div class="cell">
+<div id="tbl-coi-final-coverage" class="cell quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-tbl figure">
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-coi-final-coverage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table&nbsp;1: Final COI taxonomic coverage across 3,079 OTUs and 8,807,835 reads.
+</figcaption>
+<div aria-describedby="tbl-coi-final-coverage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<div class="cell-output-display">
+<table class="do-not-create-environment cell caption-top table table-sm table-striped small">
 <thead>
 <tr class="header">
-<th style="text-align: left;">Comparison</th>
-<th style="text-align: right;">Shared OTUs</th>
-<th style="text-align: right;">Matching genera</th>
-<th style="text-align: right;">Agreement (%)</th>
+<th style="text-align: left;">Rank</th>
+<th style="text-align: right;">Assigned OTUs</th>
+<th style="text-align: right;">OTUs (%)</th>
+<th style="text-align: right;">Assigned reads</th>
+<th style="text-align: right;">Reads (%)</th>
 </tr>
 </thead>
 <tbody>
 <tr class="odd">
-<td style="text-align: left;">eKOI vs MZG</td>
-<td style="text-align: right;">202</td>
-<td style="text-align: right;">123</td>
-<td style="text-align: right;">60.9</td>
+<td style="text-align: left;">Phylum</td>
+<td style="text-align: right;">1334</td>
+<td style="text-align: right;">43.33</td>
+<td style="text-align: right;">3945976</td>
+<td style="text-align: right;">44.80</td>
 </tr>
 <tr class="even">
-<td style="text-align: left;">eKOI vs MIDORI2</td>
-<td style="text-align: right;">73</td>
-<td style="text-align: right;">12</td>
-<td style="text-align: right;">16.4</td>
+<td style="text-align: left;">Class</td>
+<td style="text-align: right;">1063</td>
+<td style="text-align: right;">34.52</td>
+<td style="text-align: right;">3491232</td>
+<td style="text-align: right;">39.64</td>
 </tr>
 <tr class="odd">
-<td style="text-align: left;">MZG vs MIDORI2</td>
-<td style="text-align: right;">74</td>
-<td style="text-align: right;">22</td>
-<td style="text-align: right;">29.7</td>
+<td style="text-align: left;">Order</td>
+<td style="text-align: right;">961</td>
+<td style="text-align: right;">31.21</td>
+<td style="text-align: right;">3247081</td>
+<td style="text-align: right;">36.87</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Family</td>
+<td style="text-align: right;">919</td>
+<td style="text-align: right;">29.85</td>
+<td style="text-align: right;">3140697</td>
+<td style="text-align: right;">35.66</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">Genus</td>
+<td style="text-align: right;">573</td>
+<td style="text-align: right;">18.61</td>
+<td style="text-align: right;">2370159</td>
+<td style="text-align: right;">26.91</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Species</td>
+<td style="text-align: right;">469</td>
+<td style="text-align: right;">15.23</td>
+<td style="text-align: right;">2028864</td>
+<td style="text-align: right;">23.03</td>
 </tr>
 </tbody>
 </table>
-<p>Agreement was highest between eKOI and MZG (60.9%). MIDORI2 showed substantially lower agreement, including implausible metazoan assignments for sequences classified as marine protists by the other databases.</p>
-</section>
-<section id="vertebrate-assignments" class="level3">
-<h3 class="anchored" data-anchor-id="vertebrate-assignments">Vertebrate assignments</h3>
-<p>Three OTUs (215 reads; 0.0024% of all COI reads) were classified as vertebrates. eKOI identified two closely related OTUs as <em>Homo sapiens</em> (200 reads) and one as <em>Ovis aries</em> (15 reads). These identifications were supported by independent BLASTn searches, including a 100% identity match across the full amplicon for <em>O. aries</em>. In contrast, MZG assigned these sequences to fish taxa, with low genus-level bootstrap support.</p>
-<p>These mammalian sequences may represent low-level contamination, although their occurrence across samples and negative controls should be examined before drawing conclusions.</p>
-</section>
-<section id="conclusion" class="level3">
-<h3 class="anchored" data-anchor-id="conclusion">Conclusion</h3>
-<p><strong>eKOI and MZG provided the most useful and complementary COI classifications</strong>, increasing genus-level coverage from 399 to 530 OTUs when combined. MIDORI2 contributed limited additional coverage and showed substantial taxonomic disagreement. Overall, the low genus-level classification success highlights limitations in available COI reference databases and the importance of independent validation of uncertain taxonomic assignments.</p>
-</section>
-<section id="optimisation-of-the-midori2-coi-reference-database" class="level3">
-<h3 class="anchored" data-anchor-id="optimisation-of-the-midori2-coi-reference-database">Optimisation of the MIDORI2 COI reference database</h3>
-<p>The MIDORI2 UNIQ COI reference database (3,213,682 sequences) was processed to extract the region targeted by the mlCOIintF/jgHCO2198 primers for taxonomic assignment of nanopore metabarcoding data.</p>
-<p>An initial Cutadapt approach requiring detection of both primers retained only <strong>258,463 sequences (8.0%)</strong>, substantially reducing reference coverage. Further investigation showed that many references contained the forward-primer region but lacked a detectable reverse-primer binding site, probably because sequences had been truncated during their original preparation.</p>
-<p>The extraction strategy was therefore revised:</p>
-<ul>
-<li><strong>Forward-primer trimming:</strong> Cutadapt (<code>-e 0.25</code>, minimum overlap 24 bp, no indels) retained 2,960,095 sequences (92.1%).</li>
-<li><strong>Reverse-primer trimming:</strong> The reverse-complemented jgHCO2198 primer was removed when detected (<code>-e 0.30</code>, minimum overlap 20 bp, no indels), while unmatched references were retained. Primer-match positions were examined to identify appropriate matching parameters.</li>
-<li><strong>Length optimisation:</strong> Sequences exceeding 330 bp were truncated, preserving natural length variation among shorter references.</li>
-<li><strong>Minimum-length filtering:</strong> References shorter than 100 bp were excluded to remove fragments with limited taxonomic information.</li>
-</ul>
-<p>The resulting database is expected to contain <strong>2,948,559 sequences (91.8% of the original)</strong>, approximately <strong>11.4 times more references</strong> than the initial two-primer extraction. This strategy substantially improves potential taxonomic coverage while restricting reference sequences to the targeted COI region.</p>
-<p>The impact on taxonomic assignment accuracy and computational performance remains to be evaluated.</p>
-</section>
-<section id="evaluation-of-midori2-for-coi-taxonomic-assignment" class="level3">
-<h3 class="anchored" data-anchor-id="evaluation-of-midori2-for-coi-taxonomic-assignment">Evaluation of MIDORI2 for COI taxonomic assignment</h3>
-<p>The MIDORI2 COI database was processed to retain the target amplicon region while maximising reference coverage, resulting in <strong>2.95 million sequences (100–330 bp)</strong>, representing 91.8% of the original database.</p>
-<p>Taxonomic assignment using DADA2’s <code>assignTaxonomy()</code> performed unexpectedly poorly. Of 3,079 COI OTUs, 2,622 were assigned to Arthropoda, with no assignments beyond class level. Many assignments were clearly incorrect, including algal, cnidarian and vertebrate OTUs classified as Arthropoda with high bootstrap confidence.</p>
-<p>To investigate this, six representative OTUs were analysed using VSEARCH. All had biologically consistent best matches in MIDORI2 (84.7–100% identity), including exact matches for <em>Phaeocystis globosa</em> and <em>Arachnanthus sarsi</em>. When DADA2 was retrained using a small reference subset containing these matches, all six OTUs were correctly classified at phylum level with 92–100% bootstrap confidence.</p>
-<p>These results demonstrate that <strong>MIDORI2 contains suitable reference sequences, but DADA2 performs unreliably with the complete training database</strong>. Reference redundancy, taxonomic representation and heterogeneous reference lengths may contribute, although the precise cause remains unresolved.</p>
-<p>We therefore decided to adopt <strong>VSEARCH-based taxonomic assignment</strong>, which provides explicit nucleotide identity, alignment coverage and access to competing reference matches. This approach allows more transparent assessment of taxonomic confidence and ambiguity, particularly for high-quality nanopore consensus sequences.</p>
+</div>
+</div>
+</figure>
+</div>
+</div>
 </section>
 <section id="a-useful-comparison-with-the-illumina-dataset" class="level3">
 <h3 class="anchored" data-anchor-id="a-useful-comparison-with-the-illumina-dataset">A useful comparison with the Illumina dataset</h3>
-<p>Since I used the same SILVA reference and DADA2 taxonomy functions for my Illumina 16S data, I could compare the two sequencing technologies using: - Percentage of OTUs/ASVs classified at each rank. - Percentage of sequencing reads classified at each rank. - Genus-level bootstrap confidence distributions.</p>
+<p>Since I used the same reference database and DADA2 assigning taxonomy functions for my Illumina data, I could compare the two sequencing technologies using:</p>
+<ul>
+<li>Percentage of OTUs/ASVs classified at each rank.</li>
+<li>Percentage of sequencing reads classified at each rank.</li>
+<li>Overlapping taxa identified</li>
+<li></li>
+</ul>
 
 
 </section>

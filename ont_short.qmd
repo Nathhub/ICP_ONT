@@ -168,122 +168,219 @@ Overall, the workflow successfully generated read-abundance tables for all three
 
 Taxonomic assignment of the 3,079 COI OTUs was performed using DADA2 `assignTaxonomy()` against three reference databases: **eKOI, MZG and MIDORI2**.
 
-### Classification success
+ - **eKOI**: Curated for broad eukaryotic diversity, particularly protists and microalgae.
+ - **MZG** (MetaZooGene): Focused on marine biodiversity, particularly zooplankton and other metazoans.
+ - **MIDORI2**: Comprehensive GenBank-derived mitochondrial database.
 
-| Database | Classified OTUs | OTUs (%) | Reads (%) |
-|:---------|----------------:|---------:|----------:|
-| eKOI     | 399             | 13.0     | 22.0      |
-| MZG      | 333             | 10.8     | 16.8      |
-| MIDORI2  | 116             | 3.8      | 4.7       |
-| **Combined** | **542**    | **17.6** | —         |
+### Evaluation and selection of COI reference databases
 
-eKOI provided the highest genus-level classification coverage. MZG contributed 131 additional OTUs not classified by eKOI, while MIDORI2 contributed only 12 OTUs not classified by either database. Combining all three databases increased the number of genus-classified OTUs to 542 (17.6%), leaving 2,537 OTUs (82.4%) unclassified.
+COI taxonomic assignments were compared across eKOI, MZG and MIDORI2. Initial DADA2 classifications using MIDORI2 showed poor agreement with the other databases, including biologically implausible assignments. Three vertebrate OTUs (215 reads; 0.0024% of total reads) were independently identified by BLASTn as *Homo sapiens* and *Ovis aries*, suggesting possible low-level contamination.
 
-### Classification overlap
+MIDORI2 was optimised for the mlCOIintF/jgHCO2198 amplicon by requiring the forward primer, trimming the reverse primer when detected and retaining references of 100–330 bp (truncating longer sequences). This retained 2.95 million references (91.8%), compared with only 8.0% when requiring both primers. Nevertheless, DADA2 incorrectly classified many OTUs as Arthropoda. VSEARCH confirmed biologically consistent MIDORI2 matches for six investigated OTUs, supporting the use of VSEARCH/LCA instead of DADA2 for MIDORI2.
+
+### Comparison of taxonomic assignments
+
+Of the 3,079 COI OTUs, 398 (12.9%), 331 (10.8%) and 285 (9.3%) were assigned at genus level by eKOI, MZG and MIDORI2-VSEARCH, respectively. Together, the databases assigned 570 OTUs (18.5%). Among the 124 OTUs assigned by all three databases, genus agreement increased from 62.1% to 83.9% after accounting for nomenclatural differences (*Pseudo-nitzschia* spelling and treating *Paramoeba* and *Neoparamoeba* as equivalent for comparison).
 
 ```{r}
-#| label: fig-coi-venn
-#| fig-cap: "Overlap of genus-level COI taxonomic assignments across eKOI, MZG and MIDORI2."
+#| label: coi-taxonomy-setup
+#| include: false
+library(data.table)
+library(ggplot2)
+library(VennDiagram)
+library(knitr)
+
+ranks <- c("Phylum", "Class", "Order", "Family", "Genus", "Species")
+tx <- list(
+  eKOI    = readRDS("data/nanopore/COI/taxa_eKOI.rds"),
+  MZG     = readRDS("data/nanopore/COI/taxa_MZG.rds"),
+  MIDORI2 = readRDS("data/nanopore/COI/taxa_MIDORI2_vsearch.rds")
+)
+ids <- rownames(tx$MIDORI2)
+stopifnot(length(ids) > 0, !anyDuplicated(ids))
+tx <- lapply(tx, function(x) {
+  stopifnot(!anyDuplicated(rownames(x)), all(ids %in% rownames(x)),
+            all(ranks %in% colnames(x)), nrow(x) == length(ids))
+  as.matrix(x[ids, ranks, drop = FALSE])
+})
+reads <- local({
+  otu <- as.matrix(readRDS("data/nanopore/COI/otu.rds"))
+  if (!all(ids %in% rownames(otu))) otu <- t(otu)
+  stopifnot(all(ids %in% rownames(otu)), !anyDuplicated(rownames(otu)),
+            nrow(otu) == length(ids))
+  rowSums(otu[ids, , drop = FALSE])
+})
+stopifnot(sum(reads) == 8807835)
+
+valid_taxon <- function(x, rank) {
+  x <- trimws(as.character(x))
+  !is.na(x) & x != "" &
+    !grepl("^(unknown|unclassified|unidentified|uncultured|unassigned|NA$)",
+           x, ignore.case = TRUE) &
+    !grepl(paste0("^", rank, "_"), x, ignore.case = TRUE)
+}
+```
+
+```{r}
+#| label: fig-coi-rank-coverage
+#| fig-cap: "Percentage of COI reads assigned at each taxonomic rank by each reference database and by any database combined."
+#| echo: false
+local({
+  coverage <- rbindlist(lapply(ranks, function(rank) {
+    assigned <- lapply(tx, function(x) valid_taxon(x[, rank], rank))
+    assigned[["Any database"]] <- Reduce(`|`, assigned)
+    data.table(Rank = rank, Database = names(assigned),
+               Read_pct = 100 * vapply(assigned, function(a) sum(reads[a]),
+                                      numeric(1)) / sum(reads))
+  }))
+  coverage[, Rank := factor(Rank, levels = ranks)]
+  ggplot(coverage, aes(Rank, Read_pct, colour = Database, group = Database)) +
+    geom_line(linewidth = 1) + geom_point(size = 2.5) +
+    labs(x = "Taxonomic rank", y = "Assigned reads (%)") + theme_bw() +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1))
+})
+```
+
+```{r}
+#| label: fig-coi-genus-venn
+#| fig-cap: "Overlap in genus-level COI OTU assignments across eKOI, MZG and MIDORI2."
 #| fig-width: 7
 #| fig-height: 6
 #| echo: false
-
-library(ggVennDiagram)
-library(ggplot2)
-
-# Exclusive overlap counts
-counts <- c(
-  eKOI_only = 167,
-  MZG_only = 100,
-  MIDORI2_only = 12,
-  eKOI_MZG = 159,
-  eKOI_MIDORI2 = 30,
-  MZG_MIDORI2 = 31,
-  All_three = 43
-)
-
-# Construct sets from the observed overlap counts
-make_ids <- function(prefix, n) paste0(prefix, seq_len(n))
-
-a <- make_ids("a", counts["eKOI_only"])
-b <- make_ids("b", counts["MZG_only"])
-c <- make_ids("c", counts["MIDORI2_only"])
-ab <- make_ids("ab", counts["eKOI_MZG"])
-ac <- make_ids("ac", counts["eKOI_MIDORI2"])
-bc <- make_ids("bc", counts["MZG_MIDORI2"])
-abc <- make_ids("abc", counts["All_three"])
-
-sets <- list(
-  eKOI = c(a, ab, ac, abc),
-  MZG = c(b, ab, bc, abc),
-  MIDORI2 = c(c, ac, bc, abc)
-)
-
-ggVennDiagram(
-  sets,
-  label = "count",
-  label_alpha = 0,
-  set_color = c("#3478C9", "#20A187", "#D89A35")
-) +
-  scale_fill_gradient(low = "white", high = "#B7D4EC") +
-  theme_void()
+local({
+  sets <- lapply(tx, function(x) ids[valid_taxon(x[, "Genus"], "Genus")])
+  invisible(draw.triple.venn(
+    area1 = length(sets$eKOI), area2 = length(sets$MZG),
+    area3 = length(sets$MIDORI2),
+    n12 = length(intersect(sets$eKOI, sets$MZG)),
+    n23 = length(intersect(sets$MZG, sets$MIDORI2)),
+    n13 = length(intersect(sets$eKOI, sets$MIDORI2)),
+    n123 = length(Reduce(intersect, sets)),
+    category = names(sets), fill = c("#56B4E9", "#E69F00", "#009E73"),
+    alpha = 0.5, cex = 1.2, cat.cex = 1.2, margin = 0.08
+  ))
+})
 ```
 
-The three databases showed partial complementarity, but their assignments were not always consistent.
+### Final COI taxonomic assignment
 
-### Agreement between databases
+Assignments were integrated using group-specific database priorities: eKOI for protists and microalgae, MZG for metazoans, and MIDORI2-VSEARCH for other taxa. Broad groups were determined by majority vote, with eKOI, MZG and MIDORI2 used in that order to break ties. Genus-level assignments were preferred; otherwise, the deepest available lineage was selected. The complete lineage from one database was retained to avoid taxonomic inconsistencies. MIDORI2 was prioritised for the previously investigated *Skeletonema*/*Minidiscus* discrepancy. All OTUs were retained, including unassigned OTUs, and broad-group conflicts were recorded for quality control.
 
-| Comparison | Shared OTUs | Matching genera | Agreement (%) |
-|:-----------|------------:|----------------:|--------------:|
-| eKOI vs MZG | 202 | 123 | 60.9 |
-| eKOI vs MIDORI2 | 73 | 12 | 16.4 |
-| MZG vs MIDORI2 | 74 | 22 | 29.7 |
+```{r}
+#| label: final-coi-taxonomy-simple
+#| include: false
 
-Agreement was highest between eKOI and MZG (60.9%). MIDORI2 showed substantially lower agreement, including implausible metazoan assignments for sequences classified as marine protists by the other databases.
+animal_phyla <- tolower(c(
+  "Arthropoda", "Chordata", "Cnidaria",
+  "Mollusca", "Annelida", "Nematoda",
+  "Porifera", "Ctenophora", "Echinodermata",
+  "Bryozoa", "Rotifera", "Platyhelminthes",
+  "Nemertea", "Tardigrada", "Gastrotricha",
+  "Chaetognatha", "Brachiopoda",
+  "Hemichordata", "Xenacoelomorpha"
+))
 
-### Vertebrate assignments
+protist_phyla <- tolower(c(
+  "Ochrophyta", "Bacillariophyta",
+  "Myzozoa", "Dinoflagellata", "Dinophyta",
+  "Chlorophyta", "Haptophyta", "Picozoa",
+  "Ciliophora", "Cercozoa", "Amoebozoa",
+  "Euglenozoa", "Cryptophyta",
+  "Oomycota", "Radiolaria", "Foraminifera",
+  "Apicomplexa", "Bigyra",
+  "Labyrinthulomycota", "Perkinsozoa",
+  "Heterokontophyta"
+))
 
-Three OTUs (215 reads; 0.0024% of all COI reads) were classified as vertebrates. eKOI identified two closely related OTUs as *Homo sapiens* (200 reads) and one as *Ovis aries* (15 reads). These identifications were supported by independent BLASTn searches, including a 100% identity match across the full amplicon for *O. aries*. In contrast, MZG assigned these sequences to fish taxa, with low genus-level bootstrap support.
+get_group <- function(phylum) {
+  p <- tolower(phylum)
 
-These mammalian sequences may represent low-level contamination, although their occurrence across samples and negative controls should be examined before drawing conclusions.
+  if (is.na(p)) return(NA_character_)
+  if (p %in% animal_phyla) return("Metazoan")
+  if (p %in% protist_phyla) return("Protist")
+  return("Other")
+}
 
-### Conclusion
+taxa_final <- local({
+  priority <- list(
+    Protist  = c("eKOI", "MIDORI2", "MZG"),
+    Metazoan = c("MZG", "MIDORI2", "eKOI"),
+    Other    = c("MIDORI2", "eKOI", "MZG")
+  )
+  result <- matrix(NA_character_, length(ids), length(ranks),
+                   dimnames = list(ids, ranks))
+  qc <- data.table(OTU = ids, Group = NA_character_,
+                   Selected_database = NA_character_, Deepest_rank = NA_character_,
+                   Selection_reason = NA_character_, Broad_group_conflict = FALSE)
 
-**eKOI and MZG provided the most useful and complementary COI classifications**, increasing genus-level coverage from 399 to 530 OTUs when combined. MIDORI2 contributed limited additional coverage and showed substantial taxonomic disagreement. Overall, the low genus-level classification success highlights limitations in available COI reference databases and the importance of independent validation of uncertain taxonomic assignments.
+  for (i in seq_along(ids)) {
+    groups <- vapply(tx, function(x) get_group(x[i, "Phylum"]), character(1))
+    groups <- groups[!is.na(groups)]
+    votes <- table(groups)
+    group <- if (!length(groups)) "Other" else if (max(votes) > 1) {
+      names(votes)[which.max(votes)]
+    } else unname(groups[1])
+    order_db <- priority[[group]]
+    stopifnot(length(order_db) == 3L)
+    qc$Group[i] <- group
+    qc$Broad_group_conflict[i] <- length(unique(groups)) > 1L
 
-### Optimisation of the MIDORI2 COI reference database
+    exception <- isTRUE(tolower(tx$eKOI[i, "Genus"]) == "skeletonema" &
+                        tolower(tx$MIDORI2[i, "Genus"]) == "minidiscus")
+    if (exception) order_db <- c("MIDORI2", setdiff(order_db, "MIDORI2"))
 
-The MIDORI2 UNIQ COI reference database (3,213,682 sequences) was processed to extract the region targeted by the mlCOIintF/jgHCO2198 primers for taxonomic assignment of nanopore metabarcoding data.
+    # Preserve the original selection rule (non-NA assignments).
+    genus_db <- order_db[vapply(tx[order_db], function(x) {
+      !is.na(x[i, "Genus"])
+    }, logical(1))]
+    if (length(genus_db)) {
+      selected <- genus_db[1]
+    } else {
+      depth <- vapply(tx[order_db], function(x) {
+        max(c(0L, which(!is.na(x[i, ranks]))))
+      }, integer(1))
+      if (max(depth) == 0L) next
+      selected <- order_db[which.max(depth)]
+    }
+    result[i, ] <- tx[[selected]][i, ranks]
+    qc$Selected_database[i] <- selected
+    qc$Deepest_rank[i] <- ranks[max(which(!is.na(result[i, ])))]
+    qc$Selection_reason[i] <- if (exception) "Minidiscus exception" else
+      if (selected == order_db[1]) "Preferred database" else "Fallback database"
+  }
+  # fwrite(qc, "taxa_COI_final_QC.tsv", sep = "\t")
+  result
+})
 
-An initial Cutadapt approach requiring detection of both primers retained only **258,463 sequences (8.0%)**, substantially reducing reference coverage. Further investigation showed that many references contained the forward-primer region but lacked a detectable reverse-primer binding site, probably because sequences had been truncated during their original preparation.
+# saveRDS(taxa_final, "taxa_COI_final.rds")
+```
 
-The extraction strategy was therefore revised:
+```{r}
+#| label: tbl-coi-final-coverage
+#| tbl-cap: "Final COI taxonomic coverage across 3,079 OTUs and 8,807,835 reads."
+#| echo: false
+local({
+  kable(rbindlist(lapply(ranks, function(rank) {
+    assigned <- !is.na(taxa_final[, rank])
+    data.table(Rank = rank,
+               Assigned_OTUs = sum(assigned),
+               OTU_pct = round(100 * mean(assigned), 2),
+               Assigned_Reads = sum(reads[assigned]),
+               Read_pct = round(100 * sum(reads[assigned]) / sum(reads), 2))
+  })), digits = 2,
+  col.names = c("Rank", "Assigned OTUs", "OTUs (%)", "Assigned reads", "Reads (%)"))
+})
+```
 
-- **Forward-primer trimming:** Cutadapt (`-e 0.25`, minimum overlap 24 bp, no indels) retained 2,960,095 sequences (92.1%).
-- **Reverse-primer trimming:** The reverse-complemented jgHCO2198 primer was removed when detected (`-e 0.30`, minimum overlap 20 bp, no indels), while unmatched references were retained. Primer-match positions were examined to identify appropriate matching parameters.
-- **Length optimisation:** Sequences exceeding 330 bp were truncated, preserving natural length variation among shorter references.
-- **Minimum-length filtering:** References shorter than 100 bp were excluded to remove fragments with limited taxonomic information.
 
-The resulting database is expected to contain **2,948,559 sequences (91.8% of the original)**, approximately **11.4 times more references** than the initial two-primer extraction. This strategy substantially improves potential taxonomic coverage while restricting reference sequences to the targeted COI region.
 
-The impact on taxonomic assignment accuracy and computational performance remains to be evaluated.
-
-### Evaluation of MIDORI2 for COI taxonomic assignment
-
-The MIDORI2 COI database was processed to retain the target amplicon region while maximising reference coverage, resulting in **2.95 million sequences (100–330 bp)**, representing 91.8% of the original database.
-
-Taxonomic assignment using DADA2's `assignTaxonomy()` performed unexpectedly poorly. Of 3,079 COI OTUs, 2,622 were assigned to Arthropoda, with no assignments beyond class level. Many assignments were clearly incorrect, including algal, cnidarian and vertebrate OTUs classified as Arthropoda with high bootstrap confidence.
-
-To investigate this, six representative OTUs were analysed using VSEARCH. All had biologically consistent best matches in MIDORI2 (84.7–100% identity), including exact matches for *Phaeocystis globosa* and *Arachnanthus sarsi*. When DADA2 was retrained using a small reference subset containing these matches, all six OTUs were correctly classified at phylum level with 92–100% bootstrap confidence.
-
-These results demonstrate that **MIDORI2 contains suitable reference sequences, but DADA2 performs unreliably with the complete training database**. Reference redundancy, taxonomic representation and heterogeneous reference lengths may contribute, although the precise cause remains unresolved.
-
-We therefore decided to adopt **VSEARCH-based taxonomic assignment**, which provides explicit nucleotide identity, alignment coverage and access to competing reference matches. This approach allows more transparent assessment of taxonomic confidence and ambiguity, particularly for high-quality nanopore consensus sequences.
 
 
 ### A useful comparison with the Illumina dataset
 
-Since I used the same SILVA reference and DADA2 taxonomy functions for my Illumina 16S data, I could compare the two sequencing technologies using:
-- Percentage of OTUs/ASVs classified at each rank.
-- Percentage of sequencing reads classified at each rank.
-- Genus-level bootstrap confidence distributions.
+Since I used the same reference database and DADA2 assigning taxonomy functions for my Illumina data, I could compare the two sequencing technologies using:
+
+ - Percentage of OTUs/ASVs classified at each rank.
+ - Percentage of sequencing reads classified at each rank.
+ - Overlapping taxa identified
+ - 

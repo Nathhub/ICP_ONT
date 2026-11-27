@@ -624,7 +624,7 @@ A detailed comparison of COI taxonomic assignments using eKOI, MZG and MIDORI2-V
 ```{r making_ps_objects}
 library(phyloseq)
 
-markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL")
+markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL") # COI taxa is now from eKOI, MZG and MIDORI2  
 
 for (m in markers) {
 
@@ -714,46 +714,47 @@ unclassified_summary <- purrr::map_dfr(markers, function(m) {
     )
 })
 
-unclassified_summary
+unclassified_summary %>%
+  select(
+    Marker,
+    Rank,
+    total_ASVs,
+    n_unclassified_ASVs,
+    percent_unclassified
+  ) %>%
+  DT::datatable(
+    rownames = FALSE,
+    colnames = c(
+      "Marker",
+      "Taxonomic rank",
+      "Total ASVs",
+      "Unassigned ASVs",
+      "Unassigned (%)"
+    ),
+    class = "compact stripe hover",
+    options = list(
+      scrollY = "350px",
+      scrollX = TRUE,
+      paging = FALSE,
+      searching = FALSE,
+      info = FALSE,
+      ordering = TRUE,
+      order = list()
+    )
+  ) %>%
+  DT::formatRound("percent_unclassified", digits = 2) %>%
+  DT::formatStyle(
+    "percent_unclassified",
+    background = DT::styleColorBar(
+      c(0, 100), "#F4B183"
+    ),
+    backgroundSize = "98% 85%",
+    backgroundRepeat = "no-repeat",
+    backgroundPosition = "center"
+  )
 ```
 
-```{r plot_unassigned_ASVs}
-# Preserve taxonomic rank order as stored in the taxonomy tables
-rank_order <- unique(unclassified_summary$Rank)
-
-unclassified_summary <- unclassified_summary %>%
-  mutate(
-    Marker = factor(Marker, levels = markers),
-    Rank = factor(Rank, levels = rank_order)
-  )
-
-p_unclassified <- ggplot(
-  unclassified_summary,
-  aes(x = Rank, y = percent_unclassified)
-) +
-  geom_col(fill = "#0072B2", width = 0.75) +
-  facet_wrap(~ Marker, scales = "free_x") +
-  scale_y_continuous(
-    limits = c(0, 100),
-    breaks = seq(0, 100, 20),
-    labels = function(x) paste0(x, "%")
-  ) +
-  labs(
-    x = "Taxonomic rank",
-    y = "Unclassified ASVs (%)",
-    title = "Proportion of unclassified ASVs across markers"
-  ) +
-  theme_classic(base_size = 12) +
-  theme(
-    axis.text.x = element_text(angle = 60, hjust = 1),
-    strip.background = element_rect(fill = "grey95", colour = NA),
-    strip.text = element_text(face = "bold")
-  )
-
-p_unclassified
-```
-
-```{r, fig.width= 12, fig.height=7}
+```{r plot_unassigned_ASVs, fig.width= 10, fig.height=8}
 # Preserve taxonomic rank order as stored in the taxonomy tables
 rank_order <- unique(unclassified_summary$Rank)
 

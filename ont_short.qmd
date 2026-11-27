@@ -1,19 +1,6 @@
 ---
-title: "Nanopore metabarcoding - Short fragments"
-author: "Nathan"
-output-file: ont_short.html
-format:
-  html:
-    toc: true
-    toc-depth: 3
-    theme: cosmo
-    code-fold: true
-    code-block-bg: true
-editor: source
-execute:
-  echo: TRUE
-  warning: false
-  message: false
+title: "Oxford Nanopore sequencing"
+subtitle: "Short amplicon metabarcoding"
 ---
 
 # Overview

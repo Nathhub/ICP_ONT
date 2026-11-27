@@ -1,11 +1,47 @@
 project:
   type: website
   output-dir: _site
+  render:
+    - index.qmd
+    - illumina_short.qmd
+    - ont_short.qmd
+    - illumina_coi_taxonomy.qmd
 
 website:
-  title: "ICP_ONT Report"
-  navbar: false
+  title: "ICP ONT – Tree of Life"
+  navbar:
+    left:
+      - text: "Overview"
+        href: index.qmd
+
+      - text: "Illumina"
+        href: illumina_short.qmd
+
+      - text: "Oxford Nanopore"
+        menu:
+          - text: "Short amplicons"
+            href: ont_short.qmd
+
+      - text: "Supplementary analyses"
+        menu:
+          - text: "COI taxonomy – Illumina"
+            href: illumina_coi_taxonomy.qmd
+
+format:
+  html:
+    toc: true
+    toc-depth: 3
+    theme: cosmo
+    code-fold: true
+    code-block-bg: true
+    
+editor: source
 
 execute:
   freeze: auto
   cache: true
+  echo: TRUE
+  warning: false
+  message: false
+  
+

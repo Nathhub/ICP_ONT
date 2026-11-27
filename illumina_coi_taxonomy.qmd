@@ -1,0 +1,296 @@
+---
+title: "COI taxonomic assignment"
+subtitle: "Illumina sequencing"
+---
+
+### Evaluation and selection of COI reference databases
+
+Three complementary reference databases were used to assign taxonomy to Illumina COI amplicon sequence variants (ASVs): **eKOI**, curated for broad eukaryotic diversity with an emphasis on protists and microalgae; **MZG (MetaZooGene)**, with extensive marine taxonomic coverage, particularly metazoans; and **MIDORI2**, a broad mitochondrial sequence database. eKOI and MZG were assigned with DADA2, while MIDORI2 was searched with VSEARCH and classified by a near-best-hit lowest common ancestor (LCA) approach. The MIDORI2 database had previously been processed for the same mlCOIintF/jgHCO2198 amplicon used in the ONT analysis.
+
+For MIDORI2-VSEARCH, matches were searched at ≥80% identity and ≥85% query coverage (up to 500 reported hits per ASV). The LCA used hits within 0.5 percentage points of the highest identity–coverage score; provisional minimum identities of 90% and 97% were required for genus- and species-level assignments, respectively. As these are exploratory classification criteria, an assignment is not independent evidence of taxonomic correctness.
+
+```{r}
+#| label: illumina-coi-taxonomy-setup
+#| include: false
+library(data.table)
+library(ggplot2)
+library(VennDiagram)
+library(knitr)
+
+ranks <- c("Phylum", "Class", "Order", "Family", "Genus", "Species")
+dbs <- c("eKOI", "MZG", "MIDORI2")
+
+# Supports either data/Illumina/COI/ or data/Illumina/.
+required <- c("COI_seqtab_nochim.rds", "taxa_eKOI_corrected.rds",
+              "taxa_MZG_corrected.rds", "taxa_MIDORI2_vsearch.rds")
+locations <- c("data/Illumina/COI", "data/Illumina")
+matching <- vapply(locations, function(d) {
+  all(file.exists(file.path(d, required)))
+}, logical(1))
+if (!any(matching)) {
+  stop("Could not find all four required Illumina COI files together under ",
+       "data/Illumina/COI/ or data/Illumina/. Required: ",
+       paste(required, collapse = ", "), ". Check the paths in this setup chunk.")
+}
+base_dir <- locations[which(matching)[1]]
+
+seqtab <- readRDS(file.path(base_dir, "COI_seqtab_nochim.rds"))
+stopifnot(!is.null(colnames(seqtab)), !anyDuplicated(colnames(seqtab)))
+ids <- colnames(seqtab)  # Original ASV nucleotide sequences
+
+# Align every taxonomy matrix to the exact ASV sequence and use the six
+# biological ranks (the corrected eKOI and MZG files retain extra ranks).
+tx <- list(
+  eKOI = readRDS(file.path(base_dir, "taxa_eKOI_corrected.rds")),
+  MZG = readRDS(file.path(base_dir, "taxa_MZG_corrected.rds")),
+  MIDORI2 = readRDS(file.path(base_dir, "taxa_MIDORI2_vsearch.rds"))
+)
+tx <- lapply(tx, function(x) {
+  stopifnot(!is.null(rownames(x)), !anyDuplicated(rownames(x)),
+            all(ids %in% rownames(x)),
+            all(ranks %in% colnames(x)),
+            nrow(x) == length(ids))
+  as.matrix(x[ids, ranks, drop = FALSE])
+})
+
+# DADA2 seqtab: samples in rows, ASV sequences in columns.
+reads <- colSums(seqtab)[ids]
+stopifnot(length(reads) == length(ids), !anyNA(reads), sum(reads) > 0)
+
+# Exclude missing values and obvious placeholders, including MZG '_EXT'
+# and unresolved eKOI '_X' taxonomy; strip MIDORI2's NCBI ID suffix.
+clean_taxon <- function(x, rank) {
+  x <- trimws(as.character(x))
+  x <- sub("_[0-9]+$", "", x)
+  bad <- is.na(x) | x == "" |
+    grepl("^(NA|unknown|unclassified|unidentified|uncultured|unassigned)$",
+          x, ignore.case = TRUE) |
+    grepl(paste0("^", rank, "_"), x, ignore.case = TRUE) |
+    grepl("(_EXT|_X+)$", x, ignore.case = TRUE)
+  x[bad] <- NA_character_
+  if (rank == "Genus") {
+    x[tolower(x) %in% c("pseudo_nitzschia", "pseudonitzschia")] <-
+      "Pseudo-nitzschia"
+  }
+  if (rank == "Species") x <- gsub("_", " ", x)
+  x
+}
+
+# Use the cleaned version consistently for plots and final classification.
+for (db in dbs) {
+  for (rank in ranks) {
+    tx[[db]][, rank] <- clean_taxon(tx[[db]][, rank], rank)
+  }
+}
+
+valid_taxon <- function(x, rank) !is.na(x) & trimws(x) != ""
+
+# Database selection groups (same pragmatic definitions used for ONT).
+animal_phyla <- tolower(c(
+  "Arthropoda", "Chordata", "Cnidaria", "Mollusca", "Annelida",
+  "Nematoda", "Porifera", "Ctenophora", "Echinodermata",
+  "Bryozoa", "Rotifera", "Platyhelminthes", "Nemertea",
+  "Tardigrada", "Gastrotricha", "Chaetognatha", "Brachiopoda",
+  "Hemichordata", "Xenacoelomorpha"
+))
+protist_phyla <- tolower(c(
+  "Ochrophyta", "Bacillariophyta", "Myzozoa", "Dinoflagellata",
+  "Dinophyta", "Chlorophyta", "Haptophyta", "Picozoa",
+  "Ciliophora", "Cercozoa", "Amoebozoa", "Euglenozoa",
+  "Cryptophyta", "Oomycota", "Radiolaria", "Foraminifera",
+  "Apicomplexa", "Bigyra", "Labyrinthulomycota", "Perkinsozoa",
+  "Heterokontophyta"
+))
+get_group <- function(phylum) {
+  p <- tolower(phylum)
+  if (is.na(p) || p == "") return(NA_character_)
+  if (p %in% animal_phyla) return("Metazoan")
+  if (p %in% protist_phyla) return("Protist")
+  "Other"
+}
+```
+
+### Comparison of taxonomic assignments
+
+The plots below report *availability* of taxonomic assignments, not agreement on their identity. Combined coverage represents ASVs or reads classified by **at least one** of the three databases; overlaps in the Venn diagram likewise do not imply identical genus assignments.
+
+```{r}
+#| label: tbl-illumina-coi-database-coverage
+#| tbl-cap: "Illumina COI ASVs assigned at each rank by each reference database."
+#| echo: false
+coverage_asvs <- rbindlist(lapply(ranks, function(rank) {
+  assigned <- lapply(tx, function(x) valid_taxon(x[, rank], rank))
+  data.table(Rank = rank,
+             eKOI = sum(assigned$eKOI),
+             MZG = sum(assigned$MZG),
+             MIDORI2 = sum(assigned$MIDORI2),
+             `Any database` = sum(Reduce(`|`, assigned)))
+}))
+kable(coverage_asvs)
+```
+
+```{r}
+#| label: fig-illumina-coi-rank-coverage
+#| fig-cap: "Percentage of Illumina COI reads assigned at each taxonomic rank by individual reference databases and by any database combined."
+#| fig-width: 8
+#| fig-height: 5
+#| echo: false
+local({
+  coverage <- rbindlist(lapply(ranks, function(rank) {
+    assigned <- lapply(tx, function(x) valid_taxon(x[, rank], rank))
+    assigned[["Any database"]] <- Reduce(`|`, assigned)
+    data.table(Rank = rank, Database = names(assigned),
+               Read_pct = 100 * vapply(assigned, function(a) sum(reads[a]),
+                                       numeric(1)) / sum(reads))
+  }))
+  coverage[, Rank := factor(Rank, levels = ranks)]
+  coverage[, Database := factor(Database,
+                               levels = c("eKOI", "MZG", "MIDORI2", "Any database"))]
+  ggplot(coverage, aes(Rank, Read_pct, colour = Database, group = Database)) +
+    geom_line(linewidth = 1) + geom_point(size = 2.5) +
+    labs(x = "Taxonomic rank", y = "Assigned reads (%)", colour = "Database") +
+    theme_bw() +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1),
+          legend.position = "bottom")
+})
+```
+
+```{r}
+#| label: fig-illumina-coi-genus-venn
+#| fig-cap: "Overlap in Illumina COI ASVs with genus-level assignments from eKOI, MZG and MIDORI2 (irrespective of genus agreement)."
+#| fig-width: 7
+#| fig-height: 6
+#| echo: false
+
+library(VennDiagram)
+library(grid)
+
+sets <- lapply(tx, function(x) {
+  ids[valid_taxon(x[, "Genus"], "Genus")]
+})
+
+venn <- draw.triple.venn(
+  area1 = length(sets$eKOI),
+  area2 = length(sets$MZG),
+  area3 = length(sets$MIDORI2),
+  n12 = length(intersect(sets$eKOI, sets$MZG)),
+  n23 = length(intersect(sets$MZG, sets$MIDORI2)),
+  n13 = length(intersect(sets$eKOI, sets$MIDORI2)),
+  n123 = length(Reduce(intersect, sets)),
+  category = names(sets),
+  fill = c("#56B4E9", "#E69F00", "#009E73"),
+  alpha = 0.5,
+  cex = 1.2,
+  cat.cex = 1.2,
+  margin = 0.08,
+  ind = FALSE
+)
+
+grid.newpage()
+grid.draw(venn)
+```
+
+```{r}
+#| label: tbl-illumina-coi-genus-agreement
+#| tbl-cap: "Pairwise genus agreement among Illumina COI ASVs classified by both databases."
+#| echo: false
+local({
+  genus <- lapply(tx, function(x) tolower(x[, "Genus"]))
+  pairs <- combn(dbs, 2, simplify = FALSE)
+  agreement <- rbindlist(lapply(pairs, function(p) {
+    a <- genus[[p[1]]]; b <- genus[[p[2]]]
+    both <- !is.na(a) & !is.na(b)
+    n_both <- sum(both)
+    agree <- sum(a[both] == b[both])
+    data.table(Comparison = paste(p, collapse = " vs "),
+               Both_assigned = n_both,
+               Agree = agree,
+               Disagree = n_both - agree,
+               Agreement_pct = if (n_both) round(100 * agree / n_both, 1)
+                               else NA_real_)
+  }))
+  kable(agreement)
+})
+```
+
+### Final Illumina COI taxonomic assignment
+
+A priority-based integrated taxonomy was built using **eKOI for protists and microalgae, MZG for metazoans, and MIDORI2-VSEARCH for other groups**. If the preferred database lacked a genus assignment, another database providing a genus assignment was used; otherwise the deepest available lineage was selected. Broad-group ties were resolved in eKOI–MZG–MIDORI2 order. A single database supplied the complete lineage for each ASV, and broad-group conflicts were flagged instead of excluding ASVs. The previously investigated *Skeletonema*/*Minidiscus* conflict was resolved in favour of MIDORI2 when the same pattern occurred; this rule was established using the ONT dataset and is carried over here for consistency, not independently validated for every Illumina ASV.
+
+```{r}
+#| label: final-illumina-coi-taxonomy
+#| include: false
+priority <- list(
+  Protist = c("eKOI", "MIDORI2", "MZG"),
+  Metazoan = c("MZG", "MIDORI2", "eKOI"),
+  Other = c("MIDORI2", "eKOI", "MZG")
+)
+
+taxa_final <- matrix(NA_character_, nrow = length(ids), ncol = length(ranks),
+                     dimnames = list(ids, ranks))
+qc <- data.table(ASV = seq_along(ids), Sequence = ids,
+                 Group = NA_character_, Selected_database = NA_character_,
+                 Deepest_rank = NA_character_, Selection_reason = NA_character_,
+                 Broad_group_conflict = FALSE)
+for (i in seq_along(ids)) {
+  groups <- vapply(tx, function(x) get_group(x[i, "Phylum"]), character(1))
+  informative <- groups[!is.na(groups)]
+  votes <- table(informative)
+  group <- if (!length(informative)) "Other" else if (max(votes) > 1) {
+    names(votes)[which.max(votes)]
+  } else unname(informative[1])
+
+  qc$Group[i] <- group
+  qc$Broad_group_conflict[i] <- length(unique(informative)) > 1L
+  order_db <- priority[[group]]
+
+  exception <- isTRUE(tolower(tx$eKOI[i, "Genus"]) == "skeletonema" &
+                      tolower(tx$MIDORI2[i, "Genus"]) == "minidiscus")
+  if (exception) order_db <- c("MIDORI2", setdiff(order_db, "MIDORI2"))
+
+  genus_db <- order_db[vapply(tx[order_db], function(x) {
+    !is.na(x[i, "Genus"])
+  }, logical(1))]
+
+  if (length(genus_db)) {
+    selected <- genus_db[1]
+  } else {
+    depth <- vapply(tx[order_db], function(x) {
+      max(c(0L, which(!is.na(x[i, ranks]))))
+    }, integer(1))
+    if (max(depth) == 0L) next
+    selected <- order_db[which.max(depth)]
+  }
+
+  taxa_final[i, ] <- tx[[selected]][i, ranks]
+  qc$Selected_database[i] <- selected
+  qc$Deepest_rank[i] <- ranks[max(which(!is.na(taxa_final[i, ])))]
+  qc$Selection_reason[i] <- if (exception) "Minidiscus exception" else
+    if (selected == order_db[1]) "Preferred database" else "Fallback database"
+}
+
+# Keep Illumina outputs separate from the corresponding ONT files.
+saveRDS(taxa_final, file.path(base_dir, "taxa_COI_Illumina_final.rds"))
+fwrite(qc, file.path(base_dir, "taxa_COI_Illumina_final_QC.tsv"), sep = "\t")
+```
+
+```{r}
+#| label: tbl-illumina-coi-final-coverage
+#| tbl-cap: "Final Illumina COI taxonomic coverage across all ASVs and reads."
+#| echo: false
+local({
+  final_coverage <- rbindlist(lapply(ranks, function(rank) {
+    assigned <- !is.na(taxa_final[, rank])
+    data.table(Rank = rank,
+               Assigned_ASVs = sum(assigned),
+               ASV_pct = round(100 * mean(assigned), 2),
+               Assigned_Reads = sum(reads[assigned]),
+               Read_pct = round(100 * sum(reads[assigned]) / sum(reads), 2))
+  }))
+  kable(final_coverage, digits = 2,
+        col.names = c("Rank", "Assigned ASVs", "ASVs (%)",
+                      "Assigned reads", "Reads (%)"))
+})
+```
+
+**Methodological note:** These percentages describe availability of database assignments, not verified species identities. The priority-based output retains all ASVs (unassigned entries have `NA` taxonomy) and records the selected database and broad-group conflicts in the QC file.

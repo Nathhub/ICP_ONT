@@ -2,17 +2,23 @@
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
 
 <meta charset="utf-8">
-<meta name="generator" content="quarto-1.8.26">
+<meta name="generator" content="quarto-1.10.19">
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
 
 <title>COI taxonomic assignment – ICP ONT – Tree of Life</title>
 <style>
-code{white-space: pre-wrap;}
+/* Default styles provided by pandoc.
+** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
+*/
 span.smallcaps{font-variant: small-caps;}
-div.columns{display: flex; gap: min(4vw, 1.5em);}
-div.column{flex: auto; overflow-x: auto;}
+div.columns{display: flex; gap: 1.5em;}
+div.column{flex: auto;}
+@media screen {
+div.columns{gap: min(4vw, 1.5em);}
+div.column{overflow-x: auto;}
+}
 div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
 ul.task-list{list-style: none;}
 ul.task-list li input[type="checkbox"] {
@@ -32,15 +38,14 @@ ul.task-list li input[type="checkbox"] {
 <meta name="quarto:offset" content="./">
 <script src="site_libs/quarto-html/quarto.js" type="module"></script>
 <script src="site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
-<script src="site_libs/quarto-html/axe/axe-check.js" type="module"></script>
 <script src="site_libs/quarto-html/popper.min.js"></script>
 <script src="site_libs/quarto-html/tippy.umd.min.js"></script>
 <script src="site_libs/quarto-html/anchor.min.js"></script>
 <link href="site_libs/quarto-html/tippy.css" rel="stylesheet">
-<link href="site_libs/quarto-html/quarto-syntax-highlighting-587c61ba64f3a5504c4d52d930310e48.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<link href="site_libs/quarto-html/quarto-syntax-highlighting-bf27225e3a48a9273f3daa8f8e829971.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-e31584831b205ffbb2d98406f31c2a5b.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-172ba59bd5e0b52282274ba0c0cc16fc.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -72,62 +77,11 @@ ul.task-list li input[type="checkbox"] {
 
 </head>
 
-<body class="nav-fixed quarto-light">
+<body class="quarto-light">
 
 <div id="quarto-search-results"></div>
-  <header id="quarto-header" class="headroom fixed-top">
-    <nav class="navbar navbar-expand-lg " data-bs-theme="dark">
-      <div class="navbar-container container-fluid">
-      <div class="navbar-brand-container mx-auto">
-    <a class="navbar-brand" href="./index.html">
-    <span class="navbar-title">ICP ONT – Tree of Life</span>
-    </a>
-  </div>
-            <div id="quarto-search" class="" title="Search"></div>
-          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" role="menu" aria-expanded="false" aria-label="Toggle navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
-  <span class="navbar-toggler-icon"></span>
-</button>
-          <div class="collapse navbar-collapse" id="navbarCollapse">
-            <ul class="navbar-nav navbar-nav-scroll me-auto">
-  <li class="nav-item">
-    <a class="nav-link" href="./index.html"> 
-<span class="menu-text">Overview</span></a>
-  </li>  
-  <li class="nav-item">
-    <a class="nav-link" href="./illumina_short.html"> 
-<span class="menu-text">Illumina</span></a>
-  </li>  
-  <li class="nav-item dropdown ">
-    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-oxford-nanopore" role="link" data-bs-toggle="dropdown" aria-expanded="false">
- <span class="menu-text">Oxford Nanopore</span>
-    </a>
-    <ul class="dropdown-menu" aria-labelledby="nav-menu-oxford-nanopore">    
-        <li>
-    <a class="dropdown-item" href="./ont_short.html">
- <span class="dropdown-text">Short amplicons</span></a>
-  </li>  
-    </ul>
-  </li>
-  <li class="nav-item dropdown ">
-    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-supplementary-analyses" role="link" data-bs-toggle="dropdown" aria-expanded="false">
- <span class="menu-text">Supplementary analyses</span>
-    </a>
-    <ul class="dropdown-menu" aria-labelledby="nav-menu-supplementary-analyses">    
-        <li>
-    <a class="dropdown-item" href="./illumina_coi_taxonomy.html">
- <span class="dropdown-text">COI taxonomy – Illumina</span></a>
-  </li>  
-    </ul>
-  </li>
-</ul>
-          </div> <!-- /navcollapse -->
-            <div class="quarto-navbar-tools">
-</div>
-      </div> <!-- /container-fluid -->
-    </nav>
-</header>
 <!-- content -->
-<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article">
 <!-- sidebar -->
 <!-- margin-sidebar -->
     <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
@@ -137,7 +91,7 @@ ul.task-list li input[type="checkbox"] {
   <ul>
   <li><a href="#evaluation-and-selection-of-coi-reference-databases" id="toc-evaluation-and-selection-of-coi-reference-databases" class="nav-link active" data-scroll-target="#evaluation-and-selection-of-coi-reference-databases">Evaluation and selection of COI reference databases</a></li>
   <li><a href="#comparison-of-taxonomic-assignments" id="toc-comparison-of-taxonomic-assignments" class="nav-link" data-scroll-target="#comparison-of-taxonomic-assignments">Comparison of taxonomic assignments</a></li>
-  <li><a href="#final-illumina-coi-taxonomic-assignment" id="toc-final-illumina-coi-taxonomic-assignment" class="nav-link" data-scroll-target="#final-illumina-coi-taxonomic-assignment">Final Illumina COI taxonomic assignment</a></li>
+  <li><a href="#final-coi-taxonomic-assignment" id="toc-final-coi-taxonomic-assignment" class="nav-link" data-scroll-target="#final-coi-taxonomic-assignment">Final COI taxonomic assignment</a></li>
   </ul>
 </nav>
     </div>
@@ -147,7 +101,7 @@ ul.task-list li input[type="checkbox"] {
 <header id="title-block-header" class="quarto-title-block default">
 <div class="quarto-title">
 <h1 class="title">COI taxonomic assignment</h1>
-<p class="subtitle lead">Illumina sequencing</p>
+<p class="subtitle lead">Nanopore sequencing</p>
 </div>
 
 
@@ -166,89 +120,27 @@ ul.task-list li input[type="checkbox"] {
 
 <section id="evaluation-and-selection-of-coi-reference-databases" class="level3">
 <h3 class="anchored" data-anchor-id="evaluation-and-selection-of-coi-reference-databases">Evaluation and selection of COI reference databases</h3>
-<p>Three complementary reference databases were used to assign taxonomy to Illumina COI amplicon sequence variants (ASVs): <strong>eKOI</strong>, curated for broad eukaryotic diversity with an emphasis on protists and microalgae; <strong>MZG (MetaZooGene)</strong>, with extensive marine taxonomic coverage, particularly metazoans; and <strong>MIDORI2</strong>, a broad mitochondrial sequence database. eKOI and MZG were assigned with DADA2, while MIDORI2 was searched with VSEARCH and classified by a near-best-hit lowest common ancestor (LCA) approach. The MIDORI2 database had previously been processed for the same mlCOIintF/jgHCO2198 amplicon used in the ONT analysis.</p>
-<p>For MIDORI2-VSEARCH, matches were searched at ≥80% identity and ≥85% query coverage (up to 500 reported hits per ASV). The LCA used hits within 0.5 percentage points of the highest identity–coverage score; provisional minimum identities of 90% and 97% were required for genus- and species-level assignments, respectively. As these are exploratory classification criteria, an assignment is not independent evidence of taxonomic correctness.</p>
+<p>Taxonomic assignment of the 3,079 COI OTUs was performed using DADA2 <code>assignTaxonomy()</code> against three reference databases: <strong>eKOI, MZG and MIDORI2</strong>.</p>
+<ul>
+<li><strong>eKOI</strong>: Curated for broad eukaryotic diversity, particularly protists and microalgae.</li>
+<li><strong>MZG</strong> (MetaZooGene): Focused on marine biodiversity, particularly zooplankton and other metazoans.</li>
+<li><strong>MIDORI2</strong>: Comprehensive GenBank-derived mitochondrial database.</li>
+</ul>
+<p>COI taxonomic assignments were compared across eKOI, MZG and MIDORI2. Initial DADA2 classifications using MIDORI2 showed poor agreement with the other databases, including biologically implausible assignments. Three vertebrate OTUs (215 reads; 0.0024% of total reads) were independently identified by BLASTn as <em>Homo sapiens</em> and <em>Ovis aries</em>, suggesting possible low-level contamination.</p>
+<p>MIDORI2 was optimised for the mlCOIintF/jgHCO2198 amplicon by requiring the forward primer, trimming the reverse primer when detected and retaining references of 100–330 bp (truncating longer sequences). This retained 2.95 million references (91.8%), compared with only 8.0% when requiring both primers. Nevertheless, DADA2 incorrectly classified many OTUs as Arthropoda. VSEARCH confirmed biologically consistent MIDORI2 matches for six investigated OTUs, supporting the use of VSEARCH/LCA instead of DADA2 for MIDORI2.</p>
 </section>
 <section id="comparison-of-taxonomic-assignments" class="level3">
 <h3 class="anchored" data-anchor-id="comparison-of-taxonomic-assignments">Comparison of taxonomic assignments</h3>
-<p>The plots below report <em>availability</em> of taxonomic assignments, not agreement on their identity. Combined coverage represents ASVs or reads classified by <strong>at least one</strong> of the three databases; overlaps in the Venn diagram likewise do not imply identical genus assignments.</p>
-<div class="cell">
-<div id="tbl-illumina-coi-database-coverage" class="cell quarto-float quarto-figure quarto-figure-center anchored">
-<figure class="quarto-float quarto-float-tbl figure">
-<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-illumina-coi-database-coverage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Table&nbsp;1: Illumina COI ASVs assigned at each rank by each reference database.
-</figcaption>
-<div aria-describedby="tbl-illumina-coi-database-coverage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-<div class="cell-output-display">
-<table class="do-not-create-environment cell caption-top table table-sm table-striped small">
-<thead>
-<tr class="header">
-<th style="text-align: left;">Rank</th>
-<th style="text-align: right;">eKOI</th>
-<th style="text-align: right;">MZG</th>
-<th style="text-align: right;">MIDORI2</th>
-<th style="text-align: right;">Any database</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td style="text-align: left;">Phylum</td>
-<td style="text-align: right;">2948</td>
-<td style="text-align: right;">2837</td>
-<td style="text-align: right;">5109</td>
-<td style="text-align: right;">6335</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">Class</td>
-<td style="text-align: right;">2128</td>
-<td style="text-align: right;">2632</td>
-<td style="text-align: right;">3755</td>
-<td style="text-align: right;">4853</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">Order</td>
-<td style="text-align: right;">1717</td>
-<td style="text-align: right;">2070</td>
-<td style="text-align: right;">3443</td>
-<td style="text-align: right;">4255</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">Family</td>
-<td style="text-align: right;">1520</td>
-<td style="text-align: right;">1827</td>
-<td style="text-align: right;">3288</td>
-<td style="text-align: right;">4042</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">Genus</td>
-<td style="text-align: right;">1463</td>
-<td style="text-align: right;">1764</td>
-<td style="text-align: right;">1394</td>
-<td style="text-align: right;">2385</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">Species</td>
-<td style="text-align: right;">1316</td>
-<td style="text-align: right;">1654</td>
-<td style="text-align: right;">831</td>
-<td style="text-align: right;">2191</td>
-</tr>
-</tbody>
-</table>
-</div>
-</div>
-</figure>
-</div>
-</div>
+<p>Of the 3,079 COI OTUs, 398 (12.9%), 331 (10.8%) and 285 (9.3%) were assigned at genus level by eKOI, MZG and MIDORI2-VSEARCH, respectively. Together, the databases assigned 570 OTUs (18.5%). Among the 124 OTUs assigned by all three databases, genus agreement increased from 62.1% to 83.9% after accounting for nomenclatural differences (<em>Pseudo-nitzschia</em> spelling and treating <em>Paramoeba</em> and <em>Neoparamoeba</em> as equivalent for comparison).</p>
 <div class="cell">
 <div class="cell-output-display">
-<div id="fig-illumina-coi-rank-coverage" class="quarto-float quarto-figure quarto-figure-center anchored">
+<div id="fig-coi-rank-coverage" class="quarto-float quarto-figure quarto-figure-center anchored">
 <figure class="quarto-float quarto-float-fig figure">
-<div aria-describedby="fig-illumina-coi-rank-coverage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-<img src="illumina_coi_taxonomy_files/figure-html/fig-illumina-coi-rank-coverage-1.png" class="img-fluid figure-img" width="768">
+<div aria-describedby="fig-coi-rank-coverage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="nanopore_coi_taxonomy_files/figure-html/fig-coi-rank-coverage-1.png" class="img-fluid figure-img" width="672">
 </div>
-<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-illumina-coi-rank-coverage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Figure&nbsp;1: Percentage of Illumina COI reads assigned at each taxonomic rank by individual reference databases and by any database combined.
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-coi-rank-coverage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;1: Percentage of COI reads assigned at each taxonomic rank by each reference database and by any database combined.
 </figcaption>
 </figure>
 </div>
@@ -256,83 +148,36 @@ Figure&nbsp;1: Percentage of Illumina COI reads assigned at each taxonomic rank 
 </div>
 <div class="cell">
 <div class="cell-output-display">
-<div id="fig-illumina-coi-genus-venn" class="quarto-float quarto-figure quarto-figure-center anchored">
+<div id="fig-coi-genus-venn" class="quarto-float quarto-figure quarto-figure-center anchored">
 <figure class="quarto-float quarto-float-fig figure">
-<div aria-describedby="fig-illumina-coi-genus-venn-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-<img src="illumina_coi_taxonomy_files/figure-html/fig-illumina-coi-genus-venn-1.png" class="img-fluid figure-img" width="672">
+<div aria-describedby="fig-coi-genus-venn-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="nanopore_coi_taxonomy_files/figure-html/fig-coi-genus-venn-1.png" class="img-fluid figure-img" width="672">
 </div>
-<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-illumina-coi-genus-venn-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Figure&nbsp;2: Overlap in Illumina COI ASVs with genus-level assignments from eKOI, MZG and MIDORI2 (irrespective of genus agreement).
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-coi-genus-venn-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;2: Overlap in genus-level COI OTU assignments across eKOI, MZG and MIDORI2.
 </figcaption>
 </figure>
 </div>
-</div>
-</div>
-<div class="cell">
-<div id="tbl-illumina-coi-genus-agreement" class="cell quarto-float quarto-figure quarto-figure-center anchored">
-<figure class="quarto-float quarto-float-tbl figure">
-<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-illumina-coi-genus-agreement-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Table&nbsp;2: Pairwise genus agreement among Illumina COI ASVs classified by both databases.
-</figcaption>
-<div aria-describedby="tbl-illumina-coi-genus-agreement-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-<div class="cell-output-display">
-<table class="do-not-create-environment cell caption-top table table-sm table-striped small">
-<thead>
-<tr class="header">
-<th style="text-align: left;">Comparison</th>
-<th style="text-align: right;">Both_assigned</th>
-<th style="text-align: right;">Agree</th>
-<th style="text-align: right;">Disagree</th>
-<th style="text-align: right;">Agreement_pct</th>
-</tr>
-</thead>
-<tbody>
-<tr class="odd">
-<td style="text-align: left;">eKOI vs MZG</td>
-<td style="text-align: right;">934</td>
-<td style="text-align: right;">763</td>
-<td style="text-align: right;">171</td>
-<td style="text-align: right;">81.7</td>
-</tr>
-<tr class="even">
-<td style="text-align: left;">eKOI vs MIDORI2</td>
-<td style="text-align: right;">817</td>
-<td style="text-align: right;">743</td>
-<td style="text-align: right;">74</td>
-<td style="text-align: right;">90.9</td>
-</tr>
-<tr class="odd">
-<td style="text-align: left;">MZG vs MIDORI2</td>
-<td style="text-align: right;">1187</td>
-<td style="text-align: right;">1095</td>
-<td style="text-align: right;">92</td>
-<td style="text-align: right;">92.2</td>
-</tr>
-</tbody>
-</table>
-</div>
-</div>
-</figure>
 </div>
 </div>
 </section>
-<section id="final-illumina-coi-taxonomic-assignment" class="level3">
-<h3 class="anchored" data-anchor-id="final-illumina-coi-taxonomic-assignment">Final Illumina COI taxonomic assignment</h3>
-<p>A priority-based integrated taxonomy was built using <strong>eKOI for protists and microalgae, MZG for metazoans, and MIDORI2-VSEARCH for other groups</strong>. If the preferred database lacked a genus assignment, another database providing a genus assignment was used; otherwise the deepest available lineage was selected. Broad-group ties were resolved in eKOI–MZG–MIDORI2 order. A single database supplied the complete lineage for each ASV, and broad-group conflicts were flagged instead of excluding ASVs. The previously investigated <em>Skeletonema</em>/<em>Minidiscus</em> conflict was resolved in favour of MIDORI2 when the same pattern occurred; this rule was established using the ONT dataset and is carried over here for consistency, not independently validated for every Illumina ASV.</p>
+<section id="final-coi-taxonomic-assignment" class="level3">
+<h3 class="anchored" data-anchor-id="final-coi-taxonomic-assignment">Final COI taxonomic assignment</h3>
+<p>Assignments were integrated using group-specific database priorities: eKOI for protists and microalgae, MZG for metazoans, and MIDORI2-VSEARCH for other taxa. Broad groups were determined by majority vote, with eKOI, MZG and MIDORI2 used in that order to break ties. Genus-level assignments were preferred; otherwise, the deepest available lineage was selected. The complete lineage from one database was retained to avoid taxonomic inconsistencies. MIDORI2 was prioritised for the previously investigated <em>Skeletonema</em>/<em>Minidiscus</em> discrepancy. All OTUs were retained, including unassigned OTUs, and broad-group conflicts were recorded for quality control.</p>
 <div class="cell">
-<div id="tbl-illumina-coi-final-coverage" class="cell quarto-float quarto-figure quarto-figure-center anchored">
+<div id="tbl-coi-final-coverage" class="cell quarto-float quarto-figure quarto-figure-center anchored">
 <figure class="quarto-float quarto-float-tbl figure">
-<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-illumina-coi-final-coverage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
-Table&nbsp;3: Final Illumina COI taxonomic coverage across all ASVs and reads.
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-coi-final-coverage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table&nbsp;1: Final COI taxonomic coverage across 3,079 OTUs and 8,807,835 reads.
 </figcaption>
-<div aria-describedby="tbl-illumina-coi-final-coverage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<div aria-describedby="tbl-coi-final-coverage-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
 <div class="cell-output-display">
-<table class="do-not-create-environment cell caption-top table table-sm table-striped small">
+<table class="cell caption-top table table-sm table-striped small">
 <thead>
 <tr class="header">
 <th style="text-align: left;">Rank</th>
-<th style="text-align: right;">Assigned ASVs</th>
-<th style="text-align: right;">ASVs (%)</th>
+<th style="text-align: right;">Assigned OTUs</th>
+<th style="text-align: right;">OTUs (%)</th>
 <th style="text-align: right;">Assigned reads</th>
 <th style="text-align: right;">Reads (%)</th>
 </tr>
@@ -340,45 +185,45 @@ Table&nbsp;3: Final Illumina COI taxonomic coverage across all ASVs and reads.
 <tbody>
 <tr class="odd">
 <td style="text-align: left;">Phylum</td>
-<td style="text-align: right;">6335</td>
-<td style="text-align: right;">40.29</td>
-<td style="text-align: right;">5468236</td>
-<td style="text-align: right;">67.02</td>
+<td style="text-align: right;">1334</td>
+<td style="text-align: right;">43.33</td>
+<td style="text-align: right;">3945976</td>
+<td style="text-align: right;">44.80</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">Class</td>
-<td style="text-align: right;">4845</td>
-<td style="text-align: right;">30.81</td>
-<td style="text-align: right;">4827117</td>
-<td style="text-align: right;">59.16</td>
+<td style="text-align: right;">1063</td>
+<td style="text-align: right;">34.52</td>
+<td style="text-align: right;">3491232</td>
+<td style="text-align: right;">39.64</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">Order</td>
-<td style="text-align: right;">4225</td>
-<td style="text-align: right;">26.87</td>
-<td style="text-align: right;">4515311</td>
-<td style="text-align: right;">55.34</td>
+<td style="text-align: right;">961</td>
+<td style="text-align: right;">31.21</td>
+<td style="text-align: right;">3247081</td>
+<td style="text-align: right;">36.87</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">Family</td>
-<td style="text-align: right;">4038</td>
-<td style="text-align: right;">25.68</td>
-<td style="text-align: right;">4415362</td>
-<td style="text-align: right;">54.11</td>
+<td style="text-align: right;">919</td>
+<td style="text-align: right;">29.85</td>
+<td style="text-align: right;">3140697</td>
+<td style="text-align: right;">35.66</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">Genus</td>
-<td style="text-align: right;">2385</td>
-<td style="text-align: right;">15.17</td>
-<td style="text-align: right;">2716905</td>
-<td style="text-align: right;">33.30</td>
+<td style="text-align: right;">573</td>
+<td style="text-align: right;">18.61</td>
+<td style="text-align: right;">2370159</td>
+<td style="text-align: right;">26.91</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">Species</td>
-<td style="text-align: right;">2121</td>
-<td style="text-align: right;">13.49</td>
-<td style="text-align: right;">2300505</td>
-<td style="text-align: right;">28.19</td>
+<td style="text-align: right;">469</td>
+<td style="text-align: right;">15.23</td>
+<td style="text-align: right;">2028864</td>
+<td style="text-align: right;">23.03</td>
 </tr>
 </tbody>
 </table>
@@ -387,7 +232,6 @@ Table&nbsp;3: Final Illumina COI taxonomic coverage across all ASVs and reads.
 </figure>
 </div>
 </div>
-<p><strong>Methodological note:</strong> These percentages describe availability of database assignments, not verified species identities. The priority-based output retains all ASVs (unassigned entries have <code>NA</code> taxonomy) and records the selected database and broad-group conflicts in the QC file.</p>
 
 
 </section>

@@ -26,6 +26,8 @@ website:
         menu:
           - text: "COI taxonomy – Illumina"
             href: illumina_coi_taxonomy.qmd
+          - text: "COI taxonomy – Nanopore"
+            href: nanopore_coi_taxonomy.qmd
 
 format:
   html:

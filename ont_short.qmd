@@ -5,19 +5,13 @@ subtitle: "Short amplicon metabarcoding"
 
 # Overview
 
-Oxford Nanopore Technologies (ONT) metabarcoding data were processed for multiple marine eDNA markers, including 16S, 18S V4, ITS, COI and MiFish 12S. The workflow was developed iteratively using representative samples before being applied across the full dataset.
+As with the Illumina data, Oxford Nanopore Technologies (ONT) data were processed for multiple marine eDNA markers, including 16S, 18S, COI, ITS, rbcL and MiFish 12S.
 
-The general processing strategy consisted of:
-
-
-1. Identifying and removing PCR primers using Cutadapt and retaining only reads containing the expected linked forward and reverse primer combination. Applying marker-specific length filters.
-2. Applying read-quality filtering using Chopper.
-3. OTU consensus generation using Amplicon_sorter.
-4. Assigning taxonomy using DADA2 assignTaxonomy()
+![Nanopore bioinformatics workflow](figures/Bioinformatics Workflow Flowchart.png){#fig-ont-workflow width=70%}
 
 For each marker, Cutadapt was supplied with the expected primer pair in both orientations using linked adapters:
 
-```
+```bash
 cutadapt \
     -g FORWARD...REVERSE_COMPLEMENT_REVERSE \
     -g REVERSE...REVERSE_COMPLEMENT_FORWARD \
@@ -27,15 +21,22 @@ cutadapt \
     --discard-untrimmed
 ```
 
-Below is the table summarising the cutadapt settings:
+Below is the table summarising the Cutadapt settings:
 
-| Marker | Primers | Linked-primer Cutadapt pattern | Error rate | Min overlap | Length filtering in Cutadapt | Notes / current choice |
-|---|---|---|---:|---:|---|---|
-| **16S V4** | 515F_mod / 806R_mod | `GTGYCAGCMGCCGCGGTAA...ATTAGAWACCCBNGTAGTCC` and reverse orientation | **0.10** | **15** | none initially; later post-trim filtering around **230–300 bp** | Very clean marker; high retention. |
-| **18S V4** | TAReuk454FWD1/TAReukREV3 `CCAGCASCYGCGGTAATTCC` / R `ACTTTCGTTCTTGATYRA` | `CCAGCASCYGCGGTAATTCC...TYRATCAAGAACGAAAGT` and `ACTTTCGTTCTTGATYRA...GGAATTACCGCRGSTGCTGG` | **0.25** | **15** | none during first trimming; planning broad post-trim window around **330–450 bp** | Current production setting. Dominant trimmed product ~**380 bp**. |
-| **COI** | mlCOIintF / jgHCO2198 | `GGWACWGGWTGAACWGTWTAYCCYCC...TGRTTYTTYGGNCAYCCNGARGTNTA` and reverse orientation | **0.25** | **15** | tested broad **280–360 bp** post-trim window | Current preferred setting. Dominant trimmed product ~**313 bp**. |
-| **MiFish 12S** | MiFish-U-F / R | `GTCGGTAAAACTCGTGCCAGC...CAAACTGGGATTAGATACCCCACTATG` and reverse orientation | **0.20** | **15** | none initially | We tested primer recovery; this marker had the unusual dual-length behaviour in the Illumina dataset, but for ONT we were still at primer-trimming/QC stage. |
-| **ITS** | ITS3 / ITS4 | `GCATCGATGAAGAACGCAGC...GCATATCAATAAGCGGAGGA` and reverse orientation | **0.20** | **15** | broad downstream window around **200–800 bp** | Kept broad because genuine ITS length variation is large. |
+::: {.column-page}
+
+| Marker | Primers | Linked-primer Cutadapt pattern | Error rate | Length filtering | Notes / current choice |
+|---|---|---|---:|---:|---|
+| **16S V4** | 515F_mod / 806R_mod | `GTGYCAGCMGCCGCGGTAA`<br>`...`<br>`ATTAGAWACCCBNGTAGTCC`<br>+ reverse orientation | 0.20 | None initially.<br>Post-trim: **230–300 bp** | Very clean marker; high retention. |
+| **18S V4** | TAReuk454FWD1 / TAReukREV3 | `CCAGCASCYGCGGTAATTCC`<br>`...`<br>`TYRATCAAGAACGAAAGT`<br>+ reverse orientation | 0.25 | None initially.<br>Planned post-trim: **330–450 bp** | Current production setting. Dominant product **~380 bp**. |
+| **COI** | mlCOIintF / jgHCO2198 | `GGWACWGGWTGAACWGTWTAYCCYCC`<br>`...`<br>`TGRTTYTTYGGNCAYCCNGARGTNTA`<br>+ reverse orientation | 0.25 | Tested post-trim: **280–360 bp** | Current preferred setting. Dominant product **~313 bp**. |
+| **MiFish 12S** | MiFish-U-F / R | `GTCGGTAAAACTCGTGCCAGC`<br>`...`<br>`CAAACTGGGATTAGATACCCCACTATG`<br>+ reverse orientation | 0.20 | None initially | **Contaminated by bacterial 256 bp product**, as for Illumina |
+| **ITS** | ITS3 / ITS4 | `GCATCGATGAAGAACGCAGC`<br>`...`<br>`GCATATCAATAAGCGGAGGA`<br>+ reverse orientation | 0.20 | Downstream: **200–800 bp** | Broad window due to genuine ITS length variation. |
+| **rbcL** | 708F-DEG / R3-DEG| `AGGTGAAGYWAAAGGTTCWTAYTTAAA`<br>`...`<br>`CWGTWGTWGGWTAAATTAGAAGG`<br>+ reverse orientation | 0.20 | Cutadapt: **230–290 bp** | Length filtering applied directly during primer trimming. Untrimmed reads discarded. |
+
+: Cutadapt settings across molecular markers. {.striped .hover tbl-colwidths="[10,15,30,8,15,22]"}
+
+:::
 
 ```{r cutadapt_summary_fig}
 #| fig-width: 12
@@ -133,235 +134,632 @@ Taxonomic assignment was successful for 99.8% of reads at phylum level, 84.8% at
 
 ## Comparison of OTU recovery across molecular markers
 
-| Metric | 16S | 18S | COI |
-|---|---:|---:|---:|
-| Original consensus sequences | 6,791 | 6,332 | 10,528 |
-| Unique variants (100% identity) | 2,118 | 1,918 | 3,079 |
-| OTUs with assigned reads | 1,703 | 1,679 | 2,716 |
-| Zero-abundance OTUs | 415 (19.6%) | 239 (12.5%) | 363 (11.8%) |
-| Total assigned reads | 4,340,358 | 5,425,992 | 8,807,835 |
-| Samples and controls | 35 | 35 | 35 |
+| Metric | 16S | 18S | COI | ITS | rbcL |
+|---|---:|---:|---:|---:|---:|
+| Original consensus sequences | 6,791 | 6,332 | 10,528 | 4,357 | 4,571 |
+| Unique variants (100% identity) | 2,118 | 1,918 | 3,079 | 1,126 | 1,112 |
+| OTUs with assigned reads | 1,703 | 1,679 | 2,716 | 1,096 | 1,056 |
+| Zero-abundance OTUs | 415 (19.6%) | 239 (12.5%) | 363 (11.8%) | 30 (2.7%) | 56 (5.0%) |
+| Total assigned reads | 4,340,358 | 5,425,992 | 8,807,835 | 4,937,248 | 15,322,217 |
+| Samples and controls | 35 | 35 | 35 | 35 | 35 |
 
-### Discussion
+::: {.callout-note}
+## Additional analysis: COI taxonomic assignment
 
-COI recovered the highest number of unique sequence variants (3,079), followed by 16S (2,118) and 18S (1,918). COI also produced the greatest number of assigned reads (8.81 million), reflecting differences in sequencing depth and potentially amplification efficiency among markers.
-
-Following read mapping and filtering (≥95% identity and coverage), 11.8–19.6% of unique consensus variants received no reads. This proportion was highest for 16S (19.6%) and lowest for COI (11.8%). Zero-abundance OTUs likely result from alignment filtering and competition among closely related consensus variants, as demonstrated for 16S.
-
-Overall, the workflow successfully generated read-abundance tables for all three markers while preserving single-nucleotide differences between consensus sequences. However, differences in OTU richness should not be interpreted directly as differences in biological diversity without accounting for marker-specific resolution, amplification biases and sequencing depth.
+A detailed comparison of COI taxonomic assignments using eKOI, MZG and MIDORI2-VSEARCH, including taxonomic coverage, database agreement and final taxonomy integration, is available in the [**supplementary COI taxonomy report**](nanopre_coi_taxonomy.qmd).
+:::
 
 
-## COI taxonomic assignment
+# 📦 Building the phyloseq objects
 
-Taxonomic assignment of the 3,079 COI OTUs was performed using DADA2 `assignTaxonomy()` against three reference databases: **eKOI, MZG and MIDORI2**.
+```{r making_ps_objects}
+library(phyloseq)
 
- - **eKOI**: Curated for broad eukaryotic diversity, particularly protists and microalgae.
- - **MZG** (MetaZooGene): Focused on marine biodiversity, particularly zooplankton and other metazoans.
- - **MIDORI2**: Comprehensive GenBank-derived mitochondrial database.
+markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL") # COI taxa is now from eKOI, MZG and MIDORI2  
 
-### Evaluation and selection of COI reference databases
+for (m in markers) {
 
-COI taxonomic assignments were compared across eKOI, MZG and MIDORI2. Initial DADA2 classifications using MIDORI2 showed poor agreement with the other databases, including biologically implausible assignments. Three vertebrate OTUs (215 reads; 0.0024% of total reads) were independently identified by BLASTn as *Homo sapiens* and *Ovis aries*, suggesting possible low-level contamination.
+  seqtab <- get(paste0("seqtab_", m))
+  taxa <- get(paste0("taxa_", m))
 
-MIDORI2 was optimised for the mlCOIintF/jgHCO2198 amplicon by requiring the forward primer, trimming the reverse primer when detected and retaining references of 100–330 bp (truncating longer sequences). This retained 2.95 million references (91.8%), compared with only 8.0% when requiring both primers. Nevertheless, DADA2 incorrectly classified many OTUs as Arthropoda. VSEARCH confirmed biologically consistent MIDORI2 matches for six investigated OTUs, supporting the use of VSEARCH/LCA instead of DADA2 for MIDORI2.
+  # Check that taxonomy and ASV sequences match
+  stopifnot(setequal(colnames(seqtab), rownames(taxa)))
 
-### Comparison of taxonomic assignments
+  # Align taxonomy to the ASV table
+  taxa <- taxa[colnames(seqtab), , drop = FALSE]
 
-Of the 3,079 COI OTUs, 398 (12.9%), 331 (10.8%) and 285 (9.3%) were assigned at genus level by eKOI, MZG and MIDORI2-VSEARCH, respectively. Together, the databases assigned 570 OTUs (18.5%). Among the 124 OTUs assigned by all three databases, genus agreement increased from 62.1% to 83.9% after accounting for nomenclatural differences (*Pseudo-nitzschia* spelling and treating *Paramoeba* and *Neoparamoeba* as equivalent for comparison).
+  # Assign simple ASV identifiers
+  asv_ids <- paste0("ASV", seq_len(ncol(seqtab)))
 
-```{r}
-#| label: coi-taxonomy-setup
-#| include: false
-library(data.table)
-library(ggplot2)
-library(VennDiagram)
-library(knitr)
+  sequences <- colnames(seqtab)
 
-ranks <- c("Phylum", "Class", "Order", "Family", "Genus", "Species")
-tx <- list(
-  eKOI    = readRDS("data/nanopore/COI/taxa_eKOI.rds"),
-  MZG     = readRDS("data/nanopore/COI/taxa_MZG.rds"),
-  MIDORI2 = readRDS("data/nanopore/COI/taxa_MIDORI2_vsearch.rds")
-)
-ids <- rownames(tx$MIDORI2)
-stopifnot(length(ids) > 0, !anyDuplicated(ids))
-tx <- lapply(tx, function(x) {
-  stopifnot(!anyDuplicated(rownames(x)), all(ids %in% rownames(x)),
-            all(ranks %in% colnames(x)), nrow(x) == length(ids))
-  as.matrix(x[ids, ranks, drop = FALSE])
-})
-reads <- local({
-  otu <- as.matrix(readRDS("data/nanopore/COI/otu.rds"))
-  if (!all(ids %in% rownames(otu))) otu <- t(otu)
-  stopifnot(all(ids %in% rownames(otu)), !anyDuplicated(rownames(otu)),
-            nrow(otu) == length(ids))
-  rowSums(otu[ids, , drop = FALSE])
-})
-stopifnot(sum(reads) == 8807835)
+  colnames(seqtab) <- asv_ids
+  rownames(taxa) <- asv_ids
 
-valid_taxon <- function(x, rank) {
-  x <- trimws(as.character(x))
-  !is.na(x) & x != "" &
-    !grepl("^(unknown|unclassified|unidentified|uncultured|unassigned|NA$)",
-           x, ignore.case = TRUE) &
-    !grepl(paste0("^", rank, "_"), x, ignore.case = TRUE)
-}
-```
-
-```{r}
-#| label: fig-coi-rank-coverage
-#| fig-cap: "Percentage of COI reads assigned at each taxonomic rank by each reference database and by any database combined."
-#| echo: false
-local({
-  coverage <- rbindlist(lapply(ranks, function(rank) {
-    assigned <- lapply(tx, function(x) valid_taxon(x[, rank], rank))
-    assigned[["Any database"]] <- Reduce(`|`, assigned)
-    data.table(Rank = rank, Database = names(assigned),
-               Read_pct = 100 * vapply(assigned, function(a) sum(reads[a]),
-                                      numeric(1)) / sum(reads))
-  }))
-  coverage[, Rank := factor(Rank, levels = ranks)]
-  ggplot(coverage, aes(Rank, Read_pct, colour = Database, group = Database)) +
-    geom_line(linewidth = 1) + geom_point(size = 2.5) +
-    labs(x = "Taxonomic rank", y = "Assigned reads (%)") + theme_bw() +
-    theme(axis.text.x = element_text(angle = 45, hjust = 1))
-})
-```
-
-```{r}
-#| label: fig-coi-genus-venn
-#| fig-cap: "Overlap in genus-level COI OTU assignments across eKOI, MZG and MIDORI2."
-#| fig-width: 7
-#| fig-height: 6
-#| echo: false
-local({
-  sets <- lapply(tx, function(x) ids[valid_taxon(x[, "Genus"], "Genus")])
-  invisible(draw.triple.venn(
-    area1 = length(sets$eKOI), area2 = length(sets$MZG),
-    area3 = length(sets$MIDORI2),
-    n12 = length(intersect(sets$eKOI, sets$MZG)),
-    n23 = length(intersect(sets$MZG, sets$MIDORI2)),
-    n13 = length(intersect(sets$eKOI, sets$MIDORI2)),
-    n123 = length(Reduce(intersect, sets)),
-    category = names(sets), fill = c("#56B4E9", "#E69F00", "#009E73"),
-    alpha = 0.5, cex = 1.2, cat.cex = 1.2, margin = 0.08
-  ))
-})
-```
-
-### Final COI taxonomic assignment
-
-Assignments were integrated using group-specific database priorities: eKOI for protists and microalgae, MZG for metazoans, and MIDORI2-VSEARCH for other taxa. Broad groups were determined by majority vote, with eKOI, MZG and MIDORI2 used in that order to break ties. Genus-level assignments were preferred; otherwise, the deepest available lineage was selected. The complete lineage from one database was retained to avoid taxonomic inconsistencies. MIDORI2 was prioritised for the previously investigated *Skeletonema*/*Minidiscus* discrepancy. All OTUs were retained, including unassigned OTUs, and broad-group conflicts were recorded for quality control.
-
-```{r}
-#| label: final-coi-taxonomy-simple
-#| include: false
-
-animal_phyla <- tolower(c(
-  "Arthropoda", "Chordata", "Cnidaria",
-  "Mollusca", "Annelida", "Nematoda",
-  "Porifera", "Ctenophora", "Echinodermata",
-  "Bryozoa", "Rotifera", "Platyhelminthes",
-  "Nemertea", "Tardigrada", "Gastrotricha",
-  "Chaetognatha", "Brachiopoda",
-  "Hemichordata", "Xenacoelomorpha"
-))
-
-protist_phyla <- tolower(c(
-  "Ochrophyta", "Bacillariophyta",
-  "Myzozoa", "Dinoflagellata", "Dinophyta",
-  "Chlorophyta", "Haptophyta", "Picozoa",
-  "Ciliophora", "Cercozoa", "Amoebozoa",
-  "Euglenozoa", "Cryptophyta",
-  "Oomycota", "Radiolaria", "Foraminifera",
-  "Apicomplexa", "Bigyra",
-  "Labyrinthulomycota", "Perkinsozoa",
-  "Heterokontophyta"
-))
-
-get_group <- function(phylum) {
-  p <- tolower(phylum)
-
-  if (is.na(p)) return(NA_character_)
-  if (p %in% animal_phyla) return("Metazoan")
-  if (p %in% protist_phyla) return("Protist")
-  return("Other")
-}
-
-taxa_final <- local({
-  priority <- list(
-    Protist  = c("eKOI", "MIDORI2", "MZG"),
-    Metazoan = c("MZG", "MIDORI2", "eKOI"),
-    Other    = c("MIDORI2", "eKOI", "MZG")
+  # Sample metadata
+  metadata <- data.frame(
+    SampleID = rownames(seqtab),
+    SampleType = ifelse(
+      grepl("Extract-ctrl$", rownames(seqtab)), "Extraction control",
+      ifelse(
+        grepl("NTC$", rownames(seqtab)), "PCR control", "Biological"
+      )
+    ),
+    row.names = rownames(seqtab)
   )
-  result <- matrix(NA_character_, length(ids), length(ranks),
-                   dimnames = list(ids, ranks))
-  qc <- data.table(OTU = ids, Group = NA_character_,
-                   Selected_database = NA_character_, Deepest_rank = NA_character_,
-                   Selection_reason = NA_character_, Broad_group_conflict = FALSE)
 
-  for (i in seq_along(ids)) {
-    groups <- vapply(tx, function(x) get_group(x[i, "Phylum"]), character(1))
-    groups <- groups[!is.na(groups)]
-    votes <- table(groups)
-    group <- if (!length(groups)) "Other" else if (max(votes) > 1) {
-      names(votes)[which.max(votes)]
-    } else unname(groups[1])
-    order_db <- priority[[group]]
-    stopifnot(length(order_db) == 3L)
-    qc$Group[i] <- group
-    qc$Broad_group_conflict[i] <- length(unique(groups)) > 1L
+  # Create phyloseq object
+  ps <- phyloseq(
+    otu_table(seqtab, taxa_are_rows = FALSE),
+    tax_table(as.matrix(taxa)),
+    sample_data(metadata),
+    refseq(Biostrings::DNAStringSet(
+      setNames(sequences, asv_ids)
+    ))
+  )
 
-    exception <- isTRUE(tolower(tx$eKOI[i, "Genus"]) == "skeletonema" &
-                        tolower(tx$MIDORI2[i, "Genus"]) == "minidiscus")
-    if (exception) order_db <- c("MIDORI2", setdiff(order_db, "MIDORI2"))
+  assign(paste0("ps_", m), ps)
+}
 
-    # Preserve the original selection rule (non-NA assignments).
-    genus_db <- order_db[vapply(tx[order_db], function(x) {
-      !is.na(x[i, "Genus"])
-    }, logical(1))]
-    if (length(genus_db)) {
-      selected <- genus_db[1]
-    } else {
-      depth <- vapply(tx[order_db], function(x) {
-        max(c(0L, which(!is.na(x[i, ranks]))))
-      }, integer(1))
-      if (max(depth) == 0L) next
-      selected <- order_db[which.max(depth)]
-    }
-    result[i, ] <- tx[[selected]][i, ranks]
-    qc$Selected_database[i] <- selected
-    qc$Deepest_rank[i] <- ranks[max(which(!is.na(result[i, ])))]
-    qc$Selection_reason[i] <- if (exception) "Minidiscus exception" else
-      if (selected == order_db[1]) "Preferred database" else "Fallback database"
-  }
-  # fwrite(qc, "taxa_COI_final_QC.tsv", sep = "\t")
-  result
+# 18S - PR2
+colnames(tax_table(ps_18S)) <- c(
+  "Domain", "Supergroup", "Division", "Subdivision",
+  "Class", "Order", "Family", "Genus", "Species"
+)
+
+# rbcL - Diat.barcode 16.3
+colnames(tax_table(ps_rbcL)) <- c(
+  "Empire", "Kingdom", "Subkingdom", "Phylum",
+  "Subphylum", "Class", "Order", "Family",
+  "Genus", "Species"
+)
+```
+
+## Proportion of unassigned ASVs
+
+```{r unclassified_ASVs}
+unclassified_summary <- purrr::map_dfr(markers, function(m) {
+
+  ps <- get(paste0("ps_", m))
+
+  tax_df <- as.data.frame(as(tax_table(ps), "matrix"))
+
+  tax_df %>%
+    summarise(across(
+      everything(),
+      ~ sum(
+        is.na(.) |
+        trimws(as.character(.)) == "" |
+        tolower(trimws(as.character(.))) == "unclassified"
+      )
+    )) %>%
+    pivot_longer(
+      everything(),
+      names_to = "Rank",
+      values_to = "n_unclassified_ASVs"
+    ) %>%
+    mutate(
+      Marker = m,
+      total_ASVs = ntaxa(ps),
+      percent_unclassified = 100 * n_unclassified_ASVs / total_ASVs
+    )
 })
 
-# saveRDS(taxa_final, "taxa_COI_final.rds")
+unclassified_summary %>%
+  select(
+    Marker,
+    Rank,
+    total_ASVs,
+    n_unclassified_ASVs,
+    percent_unclassified
+  ) %>%
+  DT::datatable(
+    rownames = FALSE,
+    colnames = c(
+      "Marker",
+      "Taxonomic rank",
+      "Total ASVs",
+      "Unassigned ASVs",
+      "Unassigned (%)"
+    ),
+    class = "compact stripe hover",
+    options = list(
+      scrollY = "350px",
+      scrollX = TRUE,
+      paging = FALSE,
+      searching = FALSE,
+      info = FALSE,
+      ordering = TRUE,
+      order = list()
+    )
+  ) %>%
+  DT::formatRound("percent_unclassified", digits = 2) %>%
+  DT::formatStyle(
+    "percent_unclassified",
+    background = DT::styleColorBar(
+      c(0, 100), "#F4B183"
+    ),
+    backgroundSize = "98% 85%",
+    backgroundRepeat = "no-repeat",
+    backgroundPosition = "center"
+  )
+```
+
+```{r plot_unassigned_ASVs, fig.width= 10, fig.height=8}
+# Preserve taxonomic rank order as stored in the taxonomy tables
+rank_order <- unique(unclassified_summary$Rank)
+
+unclassified_summary <- unclassified_summary %>%
+  mutate(
+    Marker = factor(Marker, levels = markers),
+    Rank = factor(Rank, levels = rank_order)
+  )
+
+p_unclassified <- ggplot(
+  unclassified_summary,
+  aes(x = Rank, y = percent_unclassified)
+) +
+  geom_col(fill = "#0072B2", width = 0.75) +
+  facet_wrap(~ Marker, scales = "free_x") +
+  scale_y_continuous(
+    limits = c(0, 100),
+    breaks = seq(0, 100, 20),
+    labels = function(x) paste0(x, "%")
+  ) +
+  labs(
+    x = "Taxonomic rank",
+    y = "Unclassified ASVs (%)",
+    title = "Proportion of unclassified ASVs across markers"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    axis.text.x = element_text(angle = 60, hjust = 1),
+    strip.background = element_rect(fill = "grey95", colour = NA),
+    strip.text = element_text(face = "bold")
+  )
+
+p_unclassified
 ```
 
 ```{r}
-#| label: tbl-coi-final-coverage
-#| tbl-cap: "Final COI taxonomic coverage across 3,079 OTUs and 8,807,835 reads."
-#| echo: false
-local({
-  kable(rbindlist(lapply(ranks, function(rank) {
-    assigned <- !is.na(taxa_final[, rank])
-    data.table(Rank = rank,
-               Assigned_OTUs = sum(assigned),
-               OTU_pct = round(100 * mean(assigned), 2),
-               Assigned_Reads = sum(reads[assigned]),
-               Read_pct = round(100 * sum(reads[assigned]) / sum(reads), 2))
-  })), digits = 2,
-  col.names = c("Rank", "Assigned OTUs", "OTUs (%)", "Assigned reads", "Reads (%)"))
+#| label: fig-assigned-asvs-combined
+#| fig-width: 10
+#| fig-height: 5
+#| warning: false
+#| message: false
+
+library(tidyverse)
+library(phyloseq)
+
+markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL")
+
+# Define a general taxonomic order spanning all databases
+rank_levels <- c(
+  "Empire",
+  "Domain",
+  "Kingdom",
+  "Supergroup",
+  "Division",
+  "Subdivision",
+  "Subkingdom",
+  "Phylum",
+  "Subphylum",
+  "Class",
+  "Order",
+  "Family",
+  "Genus",
+  "Species"
+)
+
+# Count assigned ASVs at each rank for each marker
+assigned_summary <- purrr::map_dfr(markers, function(m) {
+  
+  ps <- get(paste0("ps_", m))
+  tax_df <- as.data.frame(as(tax_table(ps), "matrix"))
+  
+  tibble(
+    Rank = colnames(tax_df),
+    n_assigned_ASVs = sapply(tax_df, function(x) {
+      sum(
+        !is.na(x) &
+        trimws(as.character(x)) != "" &
+        !tolower(trimws(as.character(x))) %in% c("na", "unclassified")
+      )
+    }),
+    Marker = m,
+    total_ASVs = ntaxa(ps)
+  )
 })
+
+# Keep only ranks that are actually present
+assigned_summary <- assigned_summary %>%
+  mutate(
+    Rank = factor(Rank, levels = rank_levels),
+    Marker = factor(Marker, levels = markers)
+  ) %>%
+  arrange(Marker, Rank)
+
+# Combined plot
+p_assigned_combined <- ggplot(
+  assigned_summary,
+  aes(x = Rank, y = n_assigned_ASVs, colour = Marker, group = Marker)
+) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2.5) +
+  scale_colour_brewer(palette = "Dark2") +
+  scale_y_continuous(labels = scales::label_comma()) +
+  labs(
+    x = "Taxonomic rank",
+    y = "Assigned ASVs (n)",
+    colour = "Marker",
+    title = "Number of assigned ASVs across taxonomic ranks"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    panel.grid.minor = element_blank(),
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position = "right"
+  )
+
+p_assigned_combined
 ```
 
 
+```{r, warning=FALSE}
+library(microbiome)
+
+my_colors <- c(
+  "#FF6666", "#8DD3C7", "#377EB8", "#4DAF4A",
+  "#984EA3", "#A6D854", "#FFFF33", "#FF7F00",
+  "#F781BF", "#999999", "#66C2A5", "#FC8D62",
+  "#8DA0CB", "#E78AC3", "#FFD92F", "#E5C494",
+  "#B3B3B3", "#A65628", "#FFFFB3", "#BEBADA",
+  "#FB8072", "#80B1D3", "#FDB462"
+)
+
+plot_class_composition <- function(ps, marker, top_n = 20) {
+
+  # 1. Keep biological samples only
+  ps <- subset_samples(ps, SampleType == "Biological")
+  ps <- prune_samples(sample_sums(ps) > 0, ps)
+  ps <- prune_taxa(taxa_sums(ps) > 0, ps)
+
+  # 2. Replace missing class assignments
+  tax <- as(tax_table(ps), "matrix")
+
+  tax[, "Class"][
+    is.na(tax[, "Class"]) |
+    trimws(tax[, "Class"]) == "" |
+    tolower(trimws(tax[, "Class"])) %in% c("na", "unclassified")
+  ] <- "Unassigned"
+
+  tax_table(ps) <- tax_table(tax)
+
+  # 3. Agglomerate to Class
+  ps_class <- tax_glom(
+    ps,
+    taxrank = "Class",
+    NArm = FALSE
+  )
+
+  # 4. Convert to relative abundance
+  ps_rel <- microbiome::transform(
+    ps_class,
+    "compositional"
+  )
+
+  # 5. Select top classes by mean relative abundance
+  top_classes <- microbiome::top_taxa(
+    ps_rel,
+    n = top_n
+  )
+
+  # 6. Melt and group remaining classes
+  df <- psmelt(ps_rel) %>%
+    mutate(
+      Class = as.character(Class),
+      Class_plot = if_else(
+        OTU %in% top_classes | Class == "Unassigned",
+        Class,
+        "Other"
+      ),
+      Number = as.integer(
+        stringr::str_extract(Sample, "^[0-9]+")
+      )
+    ) %>%
+    group_by(Sample, Number, Class_plot) %>%
+    summarise(
+      Abundance = sum(Abundance),
+      .groups = "drop"
+    )
+
+  # 7. Order classes by total relative abundance
+  class_order <- df %>%
+    filter(!Class_plot %in% c("Other", "Unassigned")) %>%
+    group_by(Class_plot) %>%
+    summarise(
+      Total = sum(Abundance),
+      .groups = "drop"
+    ) %>%
+    arrange(desc(Total)) %>%
+    pull(Class_plot)
+
+  class_order <- c(
+    class_order,
+    intersect("Unassigned", unique(df$Class_plot)),
+    intersect("Other", unique(df$Class_plot))
+  )
+
+  df$Class_plot <- factor(
+    df$Class_plot,
+    levels = class_order
+  )
+
+  # 8. Assign colours
+  plot_colors <- setNames(
+    rep(my_colors, length.out = length(class_order)),
+    class_order
+  )
+
+  if ("Unassigned" %in% class_order) {
+    plot_colors["Unassigned"] <- "#666666"
+  }
+
+  if ("Other" %in% class_order) {
+    plot_colors["Other"] <- "#C0C0C0"
+  }
+
+  # 9. Plot
+  ggplot(
+    df,
+    aes(
+      x = factor(Number, levels = 1:33),
+      y = Abundance,
+      fill = Class_plot
+    )
+  ) +
+    geom_col(width = 0.85) +
+    scale_fill_manual(
+      values = plot_colors,
+      drop = FALSE
+    ) +
+    scale_y_continuous(
+      labels = scales::percent,
+      expand = expansion(mult = c(0, 0))
+    ) +
+    labs(
+      title = paste0(marker, " — Class-level composition"),
+      x = "Sample number",
+      y = "Relative abundance (%)",
+      fill = "Class"
+    ) +
+    theme_classic(base_size = 12) +
+    theme(
+      axis.text.x = element_text(
+        angle = 45,
+        hjust = 1
+      ),
+      legend.position = "bottom",
+      legend.direction = "horizontal"
+    ) +
+    guides(
+      fill = guide_legend(nrow = 5, byrow = TRUE)
+    )
+}
+```
 
 
+# Class-level taxonomical composition
+
+## 16S
+
+```{r}
+#| echo: false
+#| fig-width: 12
+#| fig-height: 6
+
+plot_class_composition(ps_16S, "16S")
+```
+
+## 18S
+
+```{r}
+#| echo: false
+#| fig-width: 12
+#| fig-height: 6
+
+plot_class_composition(ps_18S, "18S")
+```
+
+## COI
+
+```{r}
+#| echo: false
+#| fig-width: 12
+#| fig-height: 6
+
+plot_class_composition(ps_COI, "COI")
+```
+
+## MiFish
+
+```{r}
+#| echo: false
+#| fig-width: 12
+#| fig-height: 6
+
+plot_class_composition(ps_MiFish, "MiFish")
+```
+
+## ITS
+
+```{r}
+#| echo: false
+#| fig-width: 12
+#| fig-height: 6
+
+plot_class_composition(ps_ITS, "ITS")
+```
+
+## rbcL
+
+```{r}
+#| echo: false
+#| fig-width: 12
+#| fig-height: 6
+
+plot_class_composition(ps_rbcL, "rbcL")
+```
+
+## Taxonomic richness across markers
+
+```{r}
+#| label: taxonomic-richness
+
+taxonomic_richness <- purrr::map_dfr(markers, function(m) {
+
+  ps <- get(paste0("ps_", m))
+
+  # Keep biological samples and observed ASVs only
+  ps <- subset_samples(ps, SampleType == "Biological")
+  ps <- prune_taxa(taxa_sums(ps) > 0, ps)
+
+  tax_df <- as.data.frame(as(tax_table(ps), "matrix"))
+
+  # Remove missing and unclassified assignments
+  clean_taxa <- function(x) {
+    x <- trimws(as.character(x))
+    x[tolower(x) %in% c("", "na", "unclassified")] <- NA
+    x
+  }
+
+  genus <- clean_taxa(tax_df$Genus)
+  species <- clean_taxa(tax_df$Species)
+
+  tibble(
+    Marker = m,
+    Total_ASVs = ntaxa(ps),
+    Genus_assigned_ASVs = sum(!is.na(genus)),
+    Genus_assigned_pct = 100 * sum(!is.na(genus)) / ntaxa(ps),
+    Unique_genera = n_distinct(genus, na.rm = TRUE),
+    Species_assigned_ASVs = sum(!is.na(species)),
+    Unique_species = n_distinct(
+      paste(genus, species)[!is.na(species) & !is.na(genus)]
+    )
+  )
+})
+
+taxonomic_richness %>%
+  DT::datatable(
+    rownames = FALSE,
+    colnames = c(
+      "Marker",
+      "Total ASVs",
+      "Genus-assigned ASVs",
+      "Genus assigned (%)",
+      "Unique genera",
+      "Species-assigned ASVs",
+      "Unique species"
+    ),
+    class = "compact stripe hover",
+    options = list(
+      paging = FALSE,
+      searching = FALSE,
+      info = FALSE,
+      scrollX = TRUE
+    )
+  ) %>%
+  DT::formatRound("Genus_assigned_pct", digits = 2)
+```
+
+```{r}
+#| label: unique-taxa-across-ranks
+#| fig-cap: "Number of distinct taxa recovered at each taxonomic rank across metabarcoding markers."
+
+taxa_richness <- purrr::map_dfr(markers, function(m) {
+
+  ps <- get(paste0("ps_", m))
+
+  ps <- subset_samples(ps, SampleType == "Biological")
+  ps <- prune_taxa(taxa_sums(ps) > 0, ps)
+
+  tax_df <- as.data.frame(as(tax_table(ps), "matrix"))
+
+  tibble(
+    Marker = m,
+    Rank = colnames(tax_df),
+    Unique_taxa = sapply(tax_df, function(x) {
+
+      x <- trimws(as.character(x))
+
+      x <- x[
+        !is.na(x) &
+        !tolower(x) %in% c("", "na", "unclassified")
+      ]
+
+      n_distinct(x)
+    })
+  )
+}) %>%
+  mutate(
+    Marker = factor(Marker, levels = markers),
+    Rank = factor(Rank, levels = rank_levels)
+  )
+
+ggplot(
+  taxa_richness %>% filter(Rank %in%
+    c("Phylum", "Class", "Order", "Family", "Genus")),
+  aes(x = Rank, y = Unique_taxa,
+      colour = Marker, group = Marker)
+) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2.5) +
+  scale_colour_brewer(palette = "Dark2") +
+  scale_y_continuous(labels = scales::label_comma()) +
+  labs(
+    x = "Taxonomic rank",
+    y = "Unique taxa (n)",
+    colour = "Marker",
+    title = "Taxonomic richness across markers"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    panel.grid.minor = element_blank(),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+```
+
+```{r}
+#| label: genus-richness
+#| fig-cap: "Number of distinct genera recovered by each metabarcoding marker across biological samples."
+
+ggplot(
+  taxonomic_richness,
+  aes(
+    x = factor(Marker, levels = markers),
+    y = Unique_genera,
+    fill = Marker
+  )
+) +
+  geom_col(width = 0.7) +
+  geom_text(
+    aes(label = scales::comma(Unique_genera)),
+    vjust = -0.5,
+    size = 3.5
+  ) +
+  scale_fill_brewer(palette = "Dark2") +
+  scale_y_continuous(
+    labels = scales::label_comma(),
+    expand = expansion(mult = c(0, 0.12))
+  ) +
+  labs(
+    x = "Marker",
+    y = "Unique genera (n)",
+    title = "Genus richness across markers"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(legend.position = "none")
+```
 
 ### A useful comparison with the Illumina dataset
 

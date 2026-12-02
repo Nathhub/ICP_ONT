@@ -113,4 +113,5 @@ basemap(
 
 # Supplementary analyses
 
-- [COI taxonomic assignment](illumina_coi_taxonomy.qmd)
+- [Illumina - COI taxonomic assignment](illumina_coi_taxonomy.qmd)
+- [Nanopore - COI taxonomic assignment](nanopore_coi_taxonomy.qmd)

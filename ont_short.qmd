@@ -152,72 +152,199 @@ A detailed comparison of COI taxonomic assignments using eKOI, MZG and MIDORI2-V
 
 # 📦 Building the phyloseq objects
 
-```{r making_ps_objects}
-library(phyloseq)
 
-markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL") # COI taxa is now from eKOI, MZG and MIDORI2  
+```{r making_ps_objects_ont}
+
+library(phyloseq)
+library(Biostrings)
+
+markers <- c("16S", "18S", "COI", "ITS", "rbcL")
 
 for (m in markers) {
 
-  seqtab <- get(paste0("seqtab_", m))
-  taxa <- get(paste0("taxa_", m))
+  base <- file.path("data", "nanopore", m)
 
-  # Check that taxonomy and ASV sequences match
-  stopifnot(setequal(colnames(seqtab), rownames(taxa)))
+# ----------------------------
+# 1. OTU abundance table
+# ----------------------------
 
-  # Align taxonomy to the ASV table
-  taxa <- taxa[colnames(seqtab), , drop = FALSE]
+otu <- as.matrix(readRDS(file.path(base, "otu.rds")))
 
-  # Assign simple ASV identifiers
-  asv_ids <- paste0("ASV", seq_len(ncol(seqtab)))
+  # ----------------------------
+  # 2. Taxonomy
+  # ----------------------------
 
-  sequences <- colnames(seqtab)
+  tax_file <- if (m == "COI") {
+    "taxa_COI_final.rds"
+  } else {
+    "taxa.rds"
+  }
 
-  colnames(seqtab) <- asv_ids
-  rownames(taxa) <- asv_ids
-
-  # Sample metadata
-  metadata <- data.frame(
-    SampleID = rownames(seqtab),
-    SampleType = ifelse(
-      grepl("Extract-ctrl$", rownames(seqtab)), "Extraction control",
-      ifelse(
-        grepl("NTC$", rownames(seqtab)), "PCR control", "Biological"
-      )
-    ),
-    row.names = rownames(seqtab)
+  taxa <- as.matrix(
+    readRDS(file.path(base, tax_file))
   )
 
-  # Create phyloseq object
+  # ----------------------------
+  # 3. Representative sequences
+  # ----------------------------
+
+  seqs <- readDNAStringSet(
+    file.path(base, "otu_representatives_final.fasta")
+  )
+
+  # Remove any optional FASTA descriptions
+  names(seqs) <- sub("\\s.*$", "", names(seqs))
+
+  # Check OTU identifiers
+  stopifnot(
+    !anyDuplicated(rownames(otu)),
+    !anyDuplicated(names(seqs)),
+    setequal(rownames(otu), names(seqs))
+  )
+
+  # Align sequences with OTU table
+  seqs <- seqs[rownames(otu)]
+
+  # ----------------------------
+  # 4. Align taxonomy to OTU IDs
+  # ----------------------------
+
+  # Taxonomy row names may be OTU IDs
+  # or the original nucleotide sequences.
+
+  idx <- match(rownames(otu), rownames(taxa))
+
+  # For unmatched OTUs, try matching by sequence
+  missing <- which(is.na(idx))
+
+  if (length(missing) > 0) {
+    idx[missing] <- match(
+      as.character(seqs[missing]),
+      rownames(taxa)
+    )
+  }
+
+  stopifnot(
+    !anyNA(idx),
+    !anyDuplicated(idx)
+  )
+
+  taxa <- taxa[idx, , drop = FALSE]
+  rownames(taxa) <- rownames(otu)
+
+  # ----------------------------
+  # 5. Taxonomic rank names
+  # ----------------------------
+
+  # PR2 reference database
+  if (m == "18S" && ncol(taxa) == 9) {
+    colnames(taxa) <- c(
+      "Domain", "Supergroup", "Division",
+      "Subdivision", "Class", "Order",
+      "Family", "Genus", "Species"
+    )
+  }
+
+  # Diat.barcode 16.3 reference database
+  if (m == "rbcL" && ncol(taxa) == 10) {
+    colnames(taxa) <- c(
+      "Empire", "Kingdom", "Subkingdom",
+      "Phylum", "Subphylum", "Class",
+      "Order", "Family", "Genus", "Species"
+    )
+  }
+
+  # ----------------------------
+  # 6. Sample metadata
+  # ----------------------------
+
+  samples <- colnames(otu)
+
+  metadata <- data.frame(
+    SampleID = samples,
+    SampleType = ifelse(
+      grepl("^filter_control", samples),
+      "Filter control",
+      ifelse(
+        grepl("^negative_control", samples),
+        "Negative control",
+        "Biological"
+      )
+    ),
+    row.names = samples
+  )
+
+  # ----------------------------
+  # 7. Create phyloseq object
+  # ----------------------------
+
   ps <- phyloseq(
-    otu_table(seqtab, taxa_are_rows = FALSE),
-    tax_table(as.matrix(taxa)),
+    otu_table(otu, taxa_are_rows = TRUE),
+    tax_table(taxa),
     sample_data(metadata),
-    refseq(Biostrings::DNAStringSet(
-      setNames(sequences, asv_ids)
-    ))
+    seqs
   )
 
   assign(paste0("ps_", m), ps)
+
+  cat(
+    m, ":",
+    ntaxa(ps), "OTUs,",
+    nsamples(ps), "samples,",
+    sum(taxa_sums(ps)), "reads\n"
+  )
+}
+```
+
+```{r remove_zero_abundance_OTUs}
+
+for (m in markers) {
+
+  ps_name <- paste0("ps_", m)
+  ps <- get(ps_name)
+
+  # Remove OTUs with no assigned reads
+  ps <- prune_taxa(taxa_sums(ps) > 0, ps)
+
+  # Overwrite the original object
+  assign(ps_name, ps)
+
+  cat(m, ":", ntaxa(ps), "OTUs retained\n")
 }
 
-# 18S - PR2
-colnames(tax_table(ps_18S)) <- c(
-  "Domain", "Supergroup", "Division", "Subdivision",
-  "Class", "Order", "Family", "Genus", "Species"
+# Saving the phyloseq objects
+
+dir.create(
+  "data/nanopore/phyloseq",
+  recursive = TRUE,
+  showWarnings = FALSE
 )
 
-# rbcL - Diat.barcode 16.3
-colnames(tax_table(ps_rbcL)) <- c(
-  "Empire", "Kingdom", "Subkingdom", "Phylum",
-  "Subphylum", "Class", "Order", "Family",
-  "Genus", "Species"
-)
+for (m in markers) {
+  saveRDS(
+    get(paste0("ps_", m)),
+    file.path(
+      "data/nanopore/phyloseq",
+      paste0("ps_", m, ".rds")
+    )
+  )
+}
 ```
+
+| Marker | Original OTUs | OTUs retained | Zero-abundance OTUs removed |
+|---|---:|---:|---:|
+| 16S | 2,118 | 1,703 | 415 (19.6%) |
+| 18S | 1,918 | 1,679 | 239 (12.5%) |
+| COI | 3,079 | 2,716 | 363 (11.8%) |
+| ITS | 1,126 | 1,096 | 30 (2.7%) |
+| rbcL | 1,112 | 1,056 | 56 (5.0%) |
+
+: Summary of OTU filtering across five ONT metabarcoding markers. OTUs with zero assigned reads across all samples and controls were removed before downstream analyses. {#tbl-ont-otu-filtering}
 
 ## Proportion of unassigned ASVs
 
-```{r unclassified_ASVs}
+```{r unclassified_OTUs}
+
 unclassified_summary <- purrr::map_dfr(markers, function(m) {
 
   ps <- get(paste0("ps_", m))
@@ -236,12 +363,12 @@ unclassified_summary <- purrr::map_dfr(markers, function(m) {
     pivot_longer(
       everything(),
       names_to = "Rank",
-      values_to = "n_unclassified_ASVs"
+      values_to = "n_unclassified_OTUs"
     ) %>%
     mutate(
       Marker = m,
-      total_ASVs = ntaxa(ps),
-      percent_unclassified = 100 * n_unclassified_ASVs / total_ASVs
+      total_OTUs = ntaxa(ps),
+      percent_unclassified = 100 * n_unclassified_OTUs / total_OTUs
     )
 })
 
@@ -249,8 +376,8 @@ unclassified_summary %>%
   select(
     Marker,
     Rank,
-    total_ASVs,
-    n_unclassified_ASVs,
+    total_OTUs,
+    n_unclassified_OTUs,
     percent_unclassified
   ) %>%
   DT::datatable(
@@ -258,8 +385,8 @@ unclassified_summary %>%
     colnames = c(
       "Marker",
       "Taxonomic rank",
-      "Total ASVs",
-      "Unassigned ASVs",
+      "Total OTUs",
+      "Unassigned OTUs",
       "Unassigned (%)"
     ),
     class = "compact stripe hover",
@@ -285,8 +412,8 @@ unclassified_summary %>%
   )
 ```
 
-```{r plot_unassigned_ASVs, fig.width= 10, fig.height=8}
-# Preserve taxonomic rank order as stored in the taxonomy tables
+```{r plot_unassigned_OTU, fig.width= 10, fig.height=8}
+# Preserve taxonomic rank order
 rank_order <- unique(unclassified_summary$Rank)
 
 unclassified_summary <- unclassified_summary %>%
@@ -308,8 +435,8 @@ p_unclassified <- ggplot(
   ) +
   labs(
     x = "Taxonomic rank",
-    y = "Unclassified ASVs (%)",
-    title = "Proportion of unclassified ASVs across markers"
+    y = "Unclassified OTUs (%)",
+    title = "Proportion of unclassified OTUs across markers"
   ) +
   theme_classic(base_size = 12) +
   theme(
@@ -322,16 +449,9 @@ p_unclassified
 ```
 
 ```{r}
-#| label: fig-assigned-asvs-combined
+#| label: fig-assigned-otus-combined
 #| fig-width: 10
 #| fig-height: 5
-#| warning: false
-#| message: false
-
-library(tidyverse)
-library(phyloseq)
-
-markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL")
 
 # Define a general taxonomic order spanning all databases
 rank_levels <- c(
@@ -351,15 +471,15 @@ rank_levels <- c(
   "Species"
 )
 
-# Count assigned ASVs at each rank for each marker
+# Count assigned OTUs at each rank for each marker
 assigned_summary <- purrr::map_dfr(markers, function(m) {
-  
+
   ps <- get(paste0("ps_", m))
   tax_df <- as.data.frame(as(tax_table(ps), "matrix"))
-  
+
   tibble(
     Rank = colnames(tax_df),
-    n_assigned_ASVs = sapply(tax_df, function(x) {
+    n_assigned_OTUs = sapply(tax_df, function(x) {
       sum(
         !is.na(x) &
         trimws(as.character(x)) != "" &
@@ -367,7 +487,7 @@ assigned_summary <- purrr::map_dfr(markers, function(m) {
       )
     }),
     Marker = m,
-    total_ASVs = ntaxa(ps)
+    total_OTUs = ntaxa(ps)
   )
 })
 
@@ -382,7 +502,7 @@ assigned_summary <- assigned_summary %>%
 # Combined plot
 p_assigned_combined <- ggplot(
   assigned_summary,
-  aes(x = Rank, y = n_assigned_ASVs, colour = Marker, group = Marker)
+  aes(x = Rank, y = n_assigned_OTUs, colour = Marker, group = Marker)
 ) +
   geom_line(linewidth = 1) +
   geom_point(size = 2.5) +
@@ -390,9 +510,9 @@ p_assigned_combined <- ggplot(
   scale_y_continuous(labels = scales::label_comma()) +
   labs(
     x = "Taxonomic rank",
-    y = "Assigned ASVs (n)",
+    y = "Assigned OTUs (n)",
     colour = "Marker",
-    title = "Number of assigned ASVs across taxonomic ranks"
+    title = "Number of assigned OTUs across taxonomic ranks"
   ) +
   theme_bw(base_size = 12) +
   theme(
@@ -404,8 +524,12 @@ p_assigned_combined <- ggplot(
 p_assigned_combined
 ```
 
+```{r}
 
-```{r, warning=FALSE}
+#| label: class_composition_function
+#| warning: false
+#| message: false
+
 library(microbiome)
 
 my_colors <- c(
@@ -424,7 +548,7 @@ plot_class_composition <- function(ps, marker, top_n = 20) {
   ps <- prune_samples(sample_sums(ps) > 0, ps)
   ps <- prune_taxa(taxa_sums(ps) > 0, ps)
 
-  # 2. Replace missing class assignments
+  # 2. Replace missing Class assignments
   tax <- as(tax_table(ps), "matrix")
 
   tax[, "Class"][
@@ -435,36 +559,45 @@ plot_class_composition <- function(ps, marker, top_n = 20) {
 
   tax_table(ps) <- tax_table(tax)
 
-  # 3. Agglomerate to Class
-  ps_class <- tax_glom(
-    ps,
-    taxrank = "Class",
-    NArm = FALSE
-  )
-
-  # 4. Convert to relative abundance
-  ps_rel <- microbiome::transform(
-    ps_class,
-    "compositional"
-  )
-
-  # 5. Select top classes by mean relative abundance
-  top_classes <- microbiome::top_taxa(
-    ps_rel,
-    n = top_n
-  )
-
-  # 6. Melt and group remaining classes
-  df <- psmelt(ps_rel) %>%
+  # 3. Convert to long format and aggregate by Class
+  df <- psmelt(ps) %>%
     mutate(
       Class = as.character(Class),
+      Number = as.integer(
+        stringr::str_extract(Sample, "(?<=sample)\\d+")
+      )
+    ) %>%
+    group_by(Sample, Number, Class) %>%
+    summarise(
+      Abundance = sum(Abundance),
+      .groups = "drop"
+    ) %>%
+    group_by(Sample) %>%
+    mutate(
+      Abundance = Abundance / sum(Abundance)
+    ) %>%
+    ungroup()
+
+  # 4. Select top 20 classes by mean relative abundance
+  top_classes <- df %>%
+    filter(Class != "Unassigned") %>%
+    group_by(Class) %>%
+    summarise(
+      Mean_abundance = sum(Abundance) /
+        n_distinct(df$Sample),
+      .groups = "drop"
+    ) %>%
+    arrange(desc(Mean_abundance)) %>%
+    slice_head(n = top_n) %>%
+    pull(Class)
+
+  # 5. Group remaining classes into "Other"
+  df <- df %>%
+    mutate(
       Class_plot = if_else(
-        OTU %in% top_classes | Class == "Unassigned",
+        Class %in% top_classes | Class == "Unassigned",
         Class,
         "Other"
-      ),
-      Number = as.integer(
-        stringr::str_extract(Sample, "^[0-9]+")
       )
     ) %>%
     group_by(Sample, Number, Class_plot) %>%
@@ -473,19 +606,9 @@ plot_class_composition <- function(ps, marker, top_n = 20) {
       .groups = "drop"
     )
 
-  # 7. Order classes by total relative abundance
-  class_order <- df %>%
-    filter(!Class_plot %in% c("Other", "Unassigned")) %>%
-    group_by(Class_plot) %>%
-    summarise(
-      Total = sum(Abundance),
-      .groups = "drop"
-    ) %>%
-    arrange(desc(Total)) %>%
-    pull(Class_plot)
-
+  # 6. Order classes by abundance
   class_order <- c(
-    class_order,
+    top_classes,
     intersect("Unassigned", unique(df$Class_plot)),
     intersect("Other", unique(df$Class_plot))
   )
@@ -495,7 +618,7 @@ plot_class_composition <- function(ps, marker, top_n = 20) {
     levels = class_order
   )
 
-  # 8. Assign colours
+  # 7. Assign colours
   plot_colors <- setNames(
     rep(my_colors, length.out = length(class_order)),
     class_order
@@ -509,7 +632,7 @@ plot_class_composition <- function(ps, marker, top_n = 20) {
     plot_colors["Other"] <- "#C0C0C0"
   }
 
-  # 9. Plot
+  # 8. Plot
   ggplot(
     df,
     aes(
@@ -548,7 +671,6 @@ plot_class_composition <- function(ps, marker, top_n = 20) {
 }
 ```
 
-
 # Class-level taxonomical composition
 
 ## 16S
@@ -583,13 +705,13 @@ plot_class_composition(ps_COI, "COI")
 
 ## MiFish
 
-```{r}
-#| echo: false
-#| fig-width: 12
-#| fig-height: 6
-
-plot_class_composition(ps_MiFish, "MiFish")
-```
+# ```{r}
+# #| echo: false
+# #| fig-width: 12
+# #| fig-height: 6
+# 
+# plot_class_composition(ps_MiFish, "MiFish")
+# ```
 
 ## ITS
 
@@ -673,65 +795,74 @@ taxonomic_richness %>%
 ```
 
 ```{r}
-#| label: unique-taxa-across-ranks
-#| fig-cap: "Number of distinct taxa recovered at each taxonomic rank across metabarcoding markers."
+#| label: taxonomic-richness-ont
 
-taxa_richness <- purrr::map_dfr(markers, function(m) {
+taxonomic_richness <- purrr::map_dfr(markers, function(m) {
 
   ps <- get(paste0("ps_", m))
 
+  # Keep biological samples and observed OTUs only
   ps <- subset_samples(ps, SampleType == "Biological")
   ps <- prune_taxa(taxa_sums(ps) > 0, ps)
 
   tax_df <- as.data.frame(as(tax_table(ps), "matrix"))
 
+  # Remove missing and unclassified assignments
+  clean_taxa <- function(x) {
+    x <- trimws(as.character(x))
+    x[tolower(x) %in% c("", "na", "unclassified")] <- NA_character_
+    x
+  }
+
+  genus <- clean_taxa(tax_df$Genus)
+  species <- clean_taxa(tax_df$Species)
+
+  # Unique species, retaining genus where available
+  species_names <- ifelse(
+    !is.na(genus),
+    paste(genus, species),
+    species
+  )
+
   tibble(
     Marker = m,
-    Rank = colnames(tax_df),
-    Unique_taxa = sapply(tax_df, function(x) {
-
-      x <- trimws(as.character(x))
-
-      x <- x[
-        !is.na(x) &
-        !tolower(x) %in% c("", "na", "unclassified")
-      ]
-
-      n_distinct(x)
-    })
+    Total_OTUs = ntaxa(ps),
+    Genus_assigned_OTUs = sum(!is.na(genus)),
+    Genus_assigned_pct = 100 * sum(!is.na(genus)) / ntaxa(ps),
+    Unique_genera = n_distinct(genus, na.rm = TRUE),
+    Species_assigned_OTUs = sum(!is.na(species)),
+    Unique_species = n_distinct(
+      species_names[!is.na(species)]
+    )
   )
-}) %>%
-  mutate(
-    Marker = factor(Marker, levels = markers),
-    Rank = factor(Rank, levels = rank_levels)
-  )
+})
 
-ggplot(
-  taxa_richness %>% filter(Rank %in%
-    c("Phylum", "Class", "Order", "Family", "Genus")),
-  aes(x = Rank, y = Unique_taxa,
-      colour = Marker, group = Marker)
-) +
-  geom_line(linewidth = 1) +
-  geom_point(size = 2.5) +
-  scale_colour_brewer(palette = "Dark2") +
-  scale_y_continuous(labels = scales::label_comma()) +
-  labs(
-    x = "Taxonomic rank",
-    y = "Unique taxa (n)",
-    colour = "Marker",
-    title = "Taxonomic richness across markers"
-  ) +
-  theme_bw(base_size = 12) +
-  theme(
-    panel.grid.minor = element_blank(),
-    axis.text.x = element_text(angle = 45, hjust = 1)
-  )
+taxonomic_richness %>%
+  DT::datatable(
+    rownames = FALSE,
+    colnames = c(
+      "Marker",
+      "Total OTUs",
+      "Genus-assigned OTUs",
+      "Genus assigned (%)",
+      "Unique genera",
+      "Species-assigned OTUs",
+      "Unique species"
+    ),
+    class = "compact stripe hover",
+    options = list(
+      paging = FALSE,
+      searching = FALSE,
+      info = FALSE,
+      scrollX = TRUE
+    )
+  ) %>%
+  DT::formatRound("Genus_assigned_pct", digits = 2)
 ```
 
 ```{r}
-#| label: genus-richness
-#| fig-cap: "Number of distinct genera recovered by each metabarcoding marker across biological samples."
+#| label: fig-genus-richness-ont
+#| fig-cap: "Number of distinct genera recovered by each ONT metabarcoding marker across biological samples."
 
 ggplot(
   taxonomic_richness,

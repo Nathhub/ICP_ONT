@@ -13,3 +13,12 @@ data.table
 futile.logger
 VennDiagram
 knitr
+phyloseq
+generics
+BiocGenerics
+S4Vectors
+IRanges
+XVector
+Seqinfo
+Biostrings
+microbiome

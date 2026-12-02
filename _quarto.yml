@@ -6,6 +6,7 @@ project:
     - illumina_short.qmd
     - ont_short.qmd
     - illumina_coi_taxonomy.qmd
+    - nanopore_coi_taxonomy.qmd
 
 website:
   title: "ICP ONT – Tree of Life"

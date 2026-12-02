@@ -146,7 +146,7 @@ Taxonomic assignment was successful for 99.8% of reads at phylum level, 84.8% at
 ::: {.callout-note}
 ## Additional analysis: COI taxonomic assignment
 
-A detailed comparison of COI taxonomic assignments using eKOI, MZG and MIDORI2-VSEARCH, including taxonomic coverage, database agreement and final taxonomy integration, is available in the [**supplementary COI taxonomy report**](nanopre_coi_taxonomy.qmd).
+A detailed comparison of COI taxonomic assignments using eKOI, MZG and MIDORI2-VSEARCH, including taxonomic coverage, database agreement and final taxonomy integration, is available in the [**supplementary COI taxonomy report**](nanopore_coi_taxonomy.qmd).
 :::
 
 

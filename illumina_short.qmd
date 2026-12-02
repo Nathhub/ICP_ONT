@@ -1080,3 +1080,152 @@ plot_class_composition(ps_ITS, "ITS")
 plot_class_composition(ps_rbcL, "rbcL")
 ```
 
+## Taxonomic richness across markers
+
+```{r}
+#| label: taxonomic-richness
+
+taxonomic_richness <- purrr::map_dfr(markers, function(m) {
+
+  ps <- get(paste0("ps_", m))
+
+  # Keep biological samples and observed ASVs only
+  ps <- subset_samples(ps, SampleType == "Biological")
+  ps <- prune_taxa(taxa_sums(ps) > 0, ps)
+
+  tax_df <- as.data.frame(as(tax_table(ps), "matrix"))
+
+  # Remove missing and unclassified assignments
+  clean_taxa <- function(x) {
+    x <- trimws(as.character(x))
+    x[tolower(x) %in% c("", "na", "unclassified")] <- NA
+    x
+  }
+
+  genus <- clean_taxa(tax_df$Genus)
+  species <- clean_taxa(tax_df$Species)
+
+  tibble(
+    Marker = m,
+    Total_ASVs = ntaxa(ps),
+    Genus_assigned_ASVs = sum(!is.na(genus)),
+    Genus_assigned_pct = 100 * sum(!is.na(genus)) / ntaxa(ps),
+    Unique_genera = n_distinct(genus, na.rm = TRUE),
+    Species_assigned_ASVs = sum(!is.na(species)),
+    Unique_species = n_distinct(
+      paste(genus, species)[!is.na(species) & !is.na(genus)]
+    )
+  )
+})
+
+taxonomic_richness %>%
+  DT::datatable(
+    rownames = FALSE,
+    colnames = c(
+      "Marker",
+      "Total ASVs",
+      "Genus-assigned ASVs",
+      "Genus assigned (%)",
+      "Unique genera",
+      "Species-assigned ASVs",
+      "Unique species"
+    ),
+    class = "compact stripe hover",
+    options = list(
+      paging = FALSE,
+      searching = FALSE,
+      info = FALSE,
+      scrollX = TRUE
+    )
+  ) %>%
+  DT::formatRound("Genus_assigned_pct", digits = 2)
+```
+
+```{r}
+#| label: unique-taxa-across-ranks
+#| fig-cap: "Number of distinct taxa recovered at each taxonomic rank across metabarcoding markers."
+
+taxa_richness <- purrr::map_dfr(markers, function(m) {
+
+  ps <- get(paste0("ps_", m))
+
+  ps <- subset_samples(ps, SampleType == "Biological")
+  ps <- prune_taxa(taxa_sums(ps) > 0, ps)
+
+  tax_df <- as.data.frame(as(tax_table(ps), "matrix"))
+
+  tibble(
+    Marker = m,
+    Rank = colnames(tax_df),
+    Unique_taxa = sapply(tax_df, function(x) {
+
+      x <- trimws(as.character(x))
+
+      x <- x[
+        !is.na(x) &
+        !tolower(x) %in% c("", "na", "unclassified")
+      ]
+
+      n_distinct(x)
+    })
+  )
+}) %>%
+  mutate(
+    Marker = factor(Marker, levels = markers),
+    Rank = factor(Rank, levels = rank_levels)
+  )
+
+ggplot(
+  taxa_richness %>% filter(Rank %in%
+    c("Phylum", "Class", "Order", "Family", "Genus")),
+  aes(x = Rank, y = Unique_taxa,
+      colour = Marker, group = Marker)
+) +
+  geom_line(linewidth = 1) +
+  geom_point(size = 2.5) +
+  scale_colour_brewer(palette = "Dark2") +
+  scale_y_continuous(labels = scales::label_comma()) +
+  labs(
+    x = "Taxonomic rank",
+    y = "Unique taxa (n)",
+    colour = "Marker",
+    title = "Taxonomic richness across markers"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    panel.grid.minor = element_blank(),
+    axis.text.x = element_text(angle = 45, hjust = 1)
+  )
+```
+
+```{r}
+#| label: genus-richness
+#| fig-cap: "Number of distinct genera recovered by each metabarcoding marker across biological samples."
+
+ggplot(
+  taxonomic_richness,
+  aes(
+    x = factor(Marker, levels = markers),
+    y = Unique_genera,
+    fill = Marker
+  )
+) +
+  geom_col(width = 0.7) +
+  geom_text(
+    aes(label = scales::comma(Unique_genera)),
+    vjust = -0.5,
+    size = 3.5
+  ) +
+  scale_fill_brewer(palette = "Dark2") +
+  scale_y_continuous(
+    labels = scales::label_comma(),
+    expand = expansion(mult = c(0, 0.12))
+  ) +
+  labs(
+    x = "Marker",
+    y = "Unique genera (n)",
+    title = "Genus richness across markers"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(legend.position = "none")
+```

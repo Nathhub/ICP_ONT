@@ -269,9 +269,9 @@ for (i in seq_along(ids)) {
     if (selected == order_db[1]) "Preferred database" else "Fallback database"
 }
 
-# Keep Illumina outputs separate from the corresponding ONT files.
-saveRDS(taxa_final, file.path(base_dir, "taxa_COI_Illumina_final.rds"))
-fwrite(qc, file.path(base_dir, "taxa_COI_Illumina_final_QC.tsv"), sep = "\t")
+# # Keep Illumina outputs separate from the corresponding ONT files.
+# saveRDS(taxa_final, file.path(base_dir, "taxa_COI_Illumina_final.rds"))
+# fwrite(qc, file.path(base_dir, "taxa_COI_Illumina_final_QC.tsv"), sep = "\t")
 ```
 
 ```{r}

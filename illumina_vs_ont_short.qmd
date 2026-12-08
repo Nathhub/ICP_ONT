@@ -1,0 +1,233 @@
+---
+title: "Illumina vs Oxford Nanopore"
+subtitle: "Comparative analysis of short-amplicon metabarcoding"
+---
+
+```{r}
+#| label: load-phyloseq-objects
+#| cache: false
+
+library(phyloseq)
+library(tidyverse)
+library(vegan)
+
+ps_illumina <- readRDS("data/illumina/phyloseq_objects.rds")
+ps_nanopore <- readRDS("data/nanopore/phyloseq_objects.rds")
+
+markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL")
+
+# Check that both lists contain the same markers
+stopifnot(identical(names(ps_illumina), names(ps_nanopore)))
+```
+
+```{r}
+#| label: phyloseq-summary
+
+summary_ps <- tibble(
+  Marker = markers,
+  Illumina_samples = sapply(ps_illumina, nsamples),
+  Nanopore_samples = sapply(ps_nanopore, nsamples),
+  Illumina_ASVs = sapply(ps_illumina, ntaxa),
+  Nanopore_OTUs = sapply(ps_nanopore, ntaxa),
+  Illumina_reads = sapply(ps_illumina, function(ps) sum(sample_sums(ps))),
+  Nanopore_reads = sapply(ps_nanopore, function(ps) sum(sample_sums(ps)))
+)
+knitr::kable(summary_ps, format.args = list(big.mark = ","))
+```
+
+## Dataset validation
+
+```{r}
+#| label: validate-phyloseq-objects
+#| cache: false
+
+validation <- purrr::map_dfr(markers, function(m) {
+
+  ill <- ps_illumina[[m]]
+  ont <- ps_nanopore[[m]]
+
+  tibble(
+    Marker = m,
+    Same_samples = setequal(sample_names(ill), sample_names(ont)),
+    Same_sample_order = identical(sample_names(ill), sample_names(ont)),
+    Identical_OTU_tables = identical(otu_table(ill), otu_table(ont)),
+    Identical_taxonomy = identical(tax_table(ill), tax_table(ont)),
+    Identical_objects = identical(ill, ont)
+  )
+})
+
+knitr::kable(validation)
+```
+
+## Comparison of sample names
+
+```{r}
+#| label: compare-sample-names
+
+sample_names_comparison <- purrr::map_dfr(markers, function(m) {
+
+  tibble(
+    Marker = m,
+    Position = 1:10,
+    Illumina = head(sample_names(ps_illumina[[m]]), 10),
+    Nanopore = head(sample_names(ps_nanopore[[m]]), 10)
+  )
+})
+
+sample_names_comparison %>%
+  knitr::kable() %>%
+  kableExtra::collapse_rows(columns = 1, valign = "top")
+```
+
+## Harmonisation of sample names
+
+```{r}
+#| label: harmonise-sample-names
+#| cache: false
+
+harmonise_sample_names <- function(ps) {
+
+  old_names <- sample_names(ps)
+
+  new_names <- dplyr::case_when(
+    grepl("Extract-ctrl|filter_control", old_names) ~ "Extract-ctrl",
+    grepl("NTC|negative_control", old_names) ~ "NTC",
+    TRUE ~ stringr::str_extract(old_names, "sample[0-9]+")
+  )
+
+  # Check for unidentified or duplicated sample names
+  stopifnot(!anyNA(new_names))
+  stopifnot(!anyDuplicated(new_names))
+
+  sample_names(ps) <- new_names
+
+  return(ps)
+}
+
+ps_illumina <- lapply(ps_illumina, harmonise_sample_names)
+ps_nanopore <- lapply(ps_nanopore, harmonise_sample_names)
+```
+
+## Validation of sample correspondence
+
+```{r}
+#| label: validate-sample-correspondence
+#| cache: false
+
+expected_samples <- c(
+  sprintf("sample%02d", 1:33),
+  "Extract-ctrl",
+  "NTC"
+)
+
+sample_validation <- purrr::map_dfr(markers, function(m) {
+
+  ill <- sample_names(ps_illumina[[m]])
+  ont <- sample_names(ps_nanopore[[m]])
+
+  tibble(
+    Marker = m,
+    Illumina_samples = length(ill),
+    Nanopore_samples = length(ont),
+    Shared_samples = length(intersect(ill, ont)),
+    Same_samples = setequal(ill, ont),
+    Same_order = identical(ill, ont),
+    Illumina_complete = setequal(ill, expected_samples),
+    Nanopore_complete = setequal(ont, expected_samples)
+  )
+})
+
+knitr::kable(sample_validation)
+```
+
+## Separation of environmental samples and controls
+
+```{r}
+#| label: separate-samples-controls
+#| cache: false
+
+# Environmental samples
+ps_illumina_env <- lapply(ps_illumina, function(ps) {
+  prune_samples(grepl("^sample[0-9]+$", sample_names(ps)), ps)
+})
+
+ps_nanopore_env <- lapply(ps_nanopore, function(ps) {
+  prune_samples(grepl("^sample[0-9]+$", sample_names(ps)), ps)
+})
+
+# Controls
+ps_illumina_ctrl <- lapply(ps_illumina, function(ps) {
+  prune_samples(sample_names(ps) %in% c("Extract-ctrl", "NTC"), ps)
+})
+
+ps_nanopore_ctrl <- lapply(ps_nanopore, function(ps) {
+  prune_samples(sample_names(ps) %in% c("Extract-ctrl", "NTC"), ps)
+})
+```
+
+## Comparison of taxonomic ranks
+
+```{r}
+#| label: compare-taxonomic-ranks
+
+taxonomy_ranks <- purrr::map_dfr(markers, function(m) {
+
+  ill_ranks <- rank_names(ps_illumina[[m]])
+  ont_ranks <- rank_names(ps_nanopore[[m]])
+
+  tibble(
+    Marker = m,
+    Illumina = paste(ill_ranks, collapse = ", "),
+    Nanopore = paste(ont_ranks, collapse = ", "),
+    Same_ranks = identical(ill_ranks, ont_ranks),
+    Illumina_only = paste(setdiff(ill_ranks, ont_ranks), collapse = ", "),
+    Nanopore_only = paste(setdiff(ont_ranks, ill_ranks), collapse = ", ")
+  )
+})
+
+knitr::kable(taxonomy_ranks)
+```
+
+## Preliminary taxonomic richness
+
+```{r}
+#| label: preliminary-taxonomic-richness
+#| cache: false
+
+count_unique_taxa <- function(ps) {
+
+  tax <- as.data.frame(tax_table(ps))
+
+  purrr::map_dfr(colnames(tax), function(rank) {
+
+    x <- trimws(as.character(tax[[rank]]))
+
+    tibble(
+      Rank = rank,
+      Unique_taxa = dplyr::n_distinct(
+        x[!is.na(x) & x != ""]
+      )
+    )
+  })
+}
+
+taxonomy_comparison <- purrr::map_dfr(markers, function(m) {
+
+  ill <- count_unique_taxa(ps_illumina[[m]]) %>%
+    dplyr::rename(Illumina = Unique_taxa)
+
+  ont <- count_unique_taxa(ps_nanopore[[m]]) %>%
+    dplyr::rename(Nanopore = Unique_taxa)
+
+  dplyr::full_join(ill, ont, by = "Rank") %>%
+    dplyr::mutate(Marker = m, .before = 1)
+})
+
+taxonomy_comparison %>%
+  knitr::kable() %>%
+  kableExtra::collapse_rows(columns = 1, valign = "top")
+```
+
+
+
+

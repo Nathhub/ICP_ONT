@@ -912,11 +912,18 @@ ggplot(
   theme(legend.position = "none")
 ```
 
-### A useful comparison with the Illumina dataset
+## Export phyloseq objects
 
-Since I used the same reference database and DADA2 assigning taxonomy functions for my Illumina data, I could compare the two sequencing technologies using:
+```{r}
+#| label: export-nanopore-phyloseq
+#| cache: false
 
- - Percentage of OTUs/ASVs classified at each rank.
- - Percentage of sequencing reads classified at each rank.
- - Overlapping taxa identified
- - 
+markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL")
+
+ps_nanopore <- setNames(
+  lapply(markers, function(m) get(paste0("ps_", m))),
+  markers
+)
+
+saveRDS(ps_nanopore, "data/nanopore/phyloseq_objects.rds")
+```

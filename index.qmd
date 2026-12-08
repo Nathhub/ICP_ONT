@@ -111,6 +111,10 @@ basemap(
 
 - [Short amplicon metabarcoding](ont_short.qmd)
 
+# Comparative analyses
+
+- [Illumina vs ONT – Short amplicons](illumina_vs_ont_short.qmd)
+
 # Supplementary analyses
 
 - [Illumina - COI taxonomic assignment](illumina_coi_taxonomy.qmd)

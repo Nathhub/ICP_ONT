@@ -1247,3 +1247,19 @@ ggplot(
   theme_classic(base_size = 12) +
   theme(legend.position = "none")
 ```
+
+## Export phyloseq objects
+
+```{r}
+#| label: export-illumina-phyloseq
+#| cache: false
+
+markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL")
+
+ps_illumina <- setNames(
+  lapply(markers, function(m) get(paste0("ps_", m))),
+  markers
+)
+
+saveRDS(ps_illumina, "data/illumina/phyloseq_objects.rds")
+```

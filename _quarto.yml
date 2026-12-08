@@ -5,6 +5,7 @@ project:
     - index.qmd
     - illumina_short.qmd
     - ont_short.qmd
+    - illumina_vs_ont_short.qmd
     - illumina_coi_taxonomy.qmd
     - nanopore_coi_taxonomy.qmd
 
@@ -22,6 +23,11 @@ website:
         menu:
           - text: "Short amplicons"
             href: ont_short.qmd
+            
+      - text: "Comparative analyses"
+        menu:
+          - text: "Illumina vs ONT – Short amplicons"
+            href: illumina_vs_ont_short.qmd
 
       - text: "Supplementary analyses"
         menu:

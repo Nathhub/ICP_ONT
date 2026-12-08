@@ -723,13 +723,13 @@ plot_class_composition(ps_COI, "COI")
 
 ## MiFish
 
-# ```{r}
+```{r}
 # #| echo: false
 # #| fig-width: 12
 # #| fig-height: 6
 # 
 # plot_class_composition(ps_MiFish, "MiFish")
-# ```
+```
 
 ## ITS
 
@@ -855,7 +855,7 @@ taxonomic_richness <- purrr::map_dfr(markers, function(m) {
   )
 })
 
-taxonomic_richness %>%
+richness_table <- taxonomic_richness %>%
   DT::datatable(
     rownames = FALSE,
     colnames = c(
@@ -876,6 +876,8 @@ taxonomic_richness %>%
     )
   ) %>%
   DT::formatRound("Genus_assigned_pct", digits = 2)
+
+richness_table
 ```
 
 ```{r}

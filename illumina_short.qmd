@@ -682,6 +682,32 @@ colnames(tax_table(ps_rbcL)) <- c(
   "Subphylum", "Class", "Order", "Family",
   "Genus", "Species"
 )
+
+# Harmonise PR2 taxonomy with other reference databases
+colnames(tax_table(ps_18S))[
+  rank_names(ps_18S) == "Division"
+] <- "Phylum"
+
+# Standardise taxonomic ranks across all six markers
+ranks_to_keep <- c(
+  "Phylum", "Class", "Order", "Family", "Genus", "Species"
+)
+
+for (m in markers) {
+
+  ps <- get(paste0("ps_", m))
+
+  # Check that all required taxonomic ranks are present
+  stopifnot(all(ranks_to_keep %in% rank_names(ps)))
+
+  # Retain only the selected taxonomic ranks
+  tax_table(ps) <- tax_table(
+    as(tax_table(ps), "matrix")[, ranks_to_keep, drop = FALSE]
+  )
+
+  # Update the phyloseq object
+  assign(paste0("ps_", m), ps)
+}
 ```
 
 ## Proportion of unassigned ASVs
@@ -804,15 +830,7 @@ markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL")
 
 # Define a general taxonomic order spanning all databases
 rank_levels <- c(
-  "Empire",
-  "Domain",
-  "Kingdom",
-  "Supergroup",
-  "Division",
-  "Subdivision",
-  "Subkingdom",
   "Phylum",
-  "Subphylum",
   "Class",
   "Order",
   "Family",

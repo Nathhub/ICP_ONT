@@ -920,6 +920,9 @@ ggplot(
 
 markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL")
 
+# load the Illumina ps_MiFish for now (later we can load the rigth one)
+ps_MiFish <- readRDS("data/Illumina/ps_MiFish.rds")
+
 ps_nanopore <- setNames(
   lapply(markers, function(m) get(paste0("ps_", m))),
   markers

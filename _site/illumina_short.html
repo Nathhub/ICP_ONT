@@ -2,23 +2,17 @@
 <html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
 
 <meta charset="utf-8">
-<meta name="generator" content="quarto-1.10.19">
+<meta name="generator" content="quarto-1.8.26">
 
 <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
 
 
 <title>Illumina sequencing – ICP ONT – Tree of Life</title>
 <style>
-/* Default styles provided by pandoc.
-** See https://pandoc.org/MANUAL.html#variables-for-html for config info.
-*/
+code{white-space: pre-wrap;}
 span.smallcaps{font-variant: small-caps;}
-div.columns{display: flex; gap: 1.5em;}
-div.column{flex: auto;}
-@media screen {
-div.columns{gap: min(4vw, 1.5em);}
-div.column{overflow-x: auto;}
-}
+div.columns{display: flex; gap: min(4vw, 1.5em);}
+div.column{flex: auto; overflow-x: auto;}
 div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
 ul.task-list{list-style: none;}
 ul.task-list li input[type="checkbox"] {
@@ -73,14 +67,15 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <meta name="quarto:offset" content="./">
 <script src="site_libs/quarto-html/quarto.js" type="module"></script>
 <script src="site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="site_libs/quarto-html/axe/axe-check.js" type="module"></script>
 <script src="site_libs/quarto-html/popper.min.js"></script>
 <script src="site_libs/quarto-html/tippy.umd.min.js"></script>
 <script src="site_libs/quarto-html/anchor.min.js"></script>
 <link href="site_libs/quarto-html/tippy.css" rel="stylesheet">
-<link href="site_libs/quarto-html/quarto-syntax-highlighting-bf27225e3a48a9273f3daa8f8e829971.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<link href="site_libs/quarto-html/quarto-syntax-highlighting-587c61ba64f3a5504c4d52d930310e48.css" rel="stylesheet" id="quarto-text-highlighting-styles">
 <script src="site_libs/bootstrap/bootstrap.min.js"></script>
 <link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
-<link href="site_libs/bootstrap/bootstrap-172ba59bd5e0b52282274ba0c0cc16fc.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<link href="site_libs/bootstrap/bootstrap-e31584831b205ffbb2d98406f31c2a5b.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
 <script id="quarto-search-options" type="application/json">{
   "location": "navbar",
   "copy-button": false,
@@ -173,6 +168,17 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
     </ul>
   </li>
   <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-comparative-analyses" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Comparative analyses</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-comparative-analyses">    
+        <li>
+    <a class="dropdown-item" href="./illumina_vs_ont_short.html">
+ <span class="dropdown-text">Illumina vs ONT – Short amplicons</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
     <a class="nav-link dropdown-toggle" href="#" id="nav-menu-supplementary-analyses" role="link" data-bs-toggle="dropdown" aria-expanded="false">
  <span class="menu-text">Supplementary analyses</span>
     </a>
@@ -222,6 +228,7 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
   <li><a href="#its-2" id="toc-its-2" class="nav-link" data-scroll-target="#its-2">ITS</a></li>
   <li><a href="#rbcl-2" id="toc-rbcl-2" class="nav-link" data-scroll-target="#rbcl-2">rbcL</a></li>
   <li><a href="#taxonomic-richness-across-markers" id="toc-taxonomic-richness-across-markers" class="nav-link" data-scroll-target="#taxonomic-richness-across-markers">Taxonomic richness across markers</a></li>
+  <li><a href="#export-phyloseq-objects" id="toc-export-phyloseq-objects" class="nav-link" data-scroll-target="#export-phyloseq-objects">Export phyloseq objects</a></li>
   </ul></li>
   </ul>
 </nav>
@@ -1217,8 +1224,8 @@ Figure&nbsp;4
 <span id="cb10-65"><a href="#cb10-65" aria-hidden="true" tabindex="-1"></a>  )</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output-display">
-<div class="datatables html-widget html-fill-item" id="htmlwidget-b9908792d04c4ca2c468" style="width:100%;height:auto;"></div>
-<script type="application/json" data-for="htmlwidget-b9908792d04c4ca2c468">{"x":{"filter":"none","vertical":false,"data":[["16S","16S","16S","16S","16S","16S","18S","18S","18S","18S","18S","18S","COI","COI","COI","COI","COI","COI","MiFish","MiFish","MiFish","MiFish","MiFish","MiFish","ITS","ITS","ITS","ITS","ITS","ITS","rbcL","rbcL","rbcL","rbcL","rbcL","rbcL"],["Phylum","Class","Order","Family","Genus","Species","Phylum","Class","Order","Family","Genus","Species","Phylum","Class","Order","Family","Genus","Species","Phylum","Class","Order","Family","Genus","Species","Phylum","Class","Order","Family","Genus","Species","Phylum","Class","Order","Family","Genus","Species"],[6697,6697,6697,6697,6697,6697,10697,10697,10697,10697,10697,10697,15725,15725,15725,15725,15725,15725,12449,12449,12449,12449,12449,12449,5521,5521,5521,5521,5521,5521,1880,1880,1880,1880,1880,1880],[252,546,1176,2357,4549,6630,404,692,1594,1899,2232,2552,9390,10880,11500,11687,13340,13604,0,66,12315,12319,12330,12343,2919,2962,2968,3606,3632,4699,0,634,777,814,902,1101],[3.762878901000448,8.15290428550097,17.56010153800209,35.19486337165895,67.92593698671047,98.99955203822607,3.776759839207255,6.469103486958961,14.90137421707021,17.75264092736281,20.86566327007572,23.85715621202206,59.71383147853736,69.18918918918919,73.13195548489666,74.32114467408584,84.83306836248013,86.51192368839428,0,0.5301630653064503,98.92360832195357,98.95573941682063,99.04409992770503,99.14852598602297,52.87085672885347,53.64970114109763,53.75837710559681,65.31425466401015,65.78518384350662,85.11139286361167,0,33.72340425531915,41.32978723404256,43.29787234042553,47.97872340425532,58.56382978723404]],"container":"<table class=\"compact stripe hover\">\n  <thead>\n    <tr>\n      <th>Marker<\/th>\n      <th>Taxonomic rank<\/th>\n      <th>Total ASVs<\/th>\n      <th>Unassigned ASVs<\/th>\n      <th>Unassigned (%)<\/th>\n    <\/tr>\n  <\/thead>\n<\/table>","options":{"scrollY":"350px","scrollX":true,"paging":false,"searching":false,"info":false,"ordering":true,"order":[],"columnDefs":[{"targets":4,"render":"function(data, type, row, meta) {\n    return type !== 'display' ? data : DTWidget.formatRound(data, 2, 3, \",\", \".\", null);\n  }"},{"className":"dt-right","targets":[2,3,4]},{"name":"Marker","targets":0},{"name":"Rank","targets":1},{"name":"total_ASVs","targets":2},{"name":"n_unclassified_ASVs","targets":3},{"name":"percent_unclassified","targets":4}],"autoWidth":false,"orderClasses":false,"rowCallback":"function(row, data, displayNum, displayIndex, dataIndex) {\nvar value=data[4]; $(this.api().cell(row, 4).node()).css({'background':isNaN(parseFloat(value)) || value <= 0.000000 ? '' : 'linear-gradient(90.000000deg, transparent ' + Math.max(100.000000 - value, 0)/100.000000 * 100 + '%, #F4B183 ' + Math.max(100.000000 - value, 0)/100.000000 * 100 + '%)','background-size':'98% 85%','background-repeat':'no-repeat','background-position':'center'});\n}"}},"evals":["options.columnDefs.0.render","options.rowCallback"],"jsHooks":[]}</script>
+<div class="datatables html-widget html-fill-item" id="htmlwidget-ac492d4dcd2011520085" style="width:100%;height:auto;"></div>
+<script type="application/json" data-for="htmlwidget-ac492d4dcd2011520085">{"x":{"filter":"none","vertical":false,"data":[["16S","16S","16S","16S","16S","16S","16S","18S","18S","18S","18S","18S","18S","18S","18S","18S","COI","COI","COI","COI","COI","COI","MiFish","MiFish","MiFish","MiFish","MiFish","MiFish","MiFish","ITS","ITS","ITS","ITS","ITS","ITS","ITS","rbcL","rbcL","rbcL","rbcL","rbcL","rbcL","rbcL","rbcL","rbcL","rbcL"],["Kingdom","Phylum","Class","Order","Family","Genus","Species","Domain","Supergroup","Division","Subdivision","Class","Order","Family","Genus","Species","Phylum","Class","Order","Family","Genus","Species","Kingdom","Phylum","Class","Order","Family","Genus","Species","Kingdom","Phylum","Class","Order","Family","Genus","Species","Empire","Kingdom","Subkingdom","Phylum","Subphylum","Class","Order","Family","Genus","Species"],[6697,6697,6697,6697,6697,6697,6697,10697,10697,10697,10697,10697,10697,10697,10697,10697,15725,15725,15725,15725,15725,15725,12449,12449,12449,12449,12449,12449,12449,5521,5521,5521,5521,5521,5521,5521,1880,1880,1880,1880,1880,1880,1880,1880,1880,1880],[6,252,546,1176,2357,4549,6630,80,339,404,492,692,1594,1899,2232,2552,9390,10880,11500,11687,13340,13604,0,0,66,12315,12319,12330,12343,0,2919,2962,2968,3606,3632,4699,0,0,0,0,0,634,777,814,902,1101],[0.08959235478572496,3.762878901000448,8.15290428550097,17.56010153800209,35.19486337165895,67.92593698671047,98.99955203822607,0.747873235486585,3.169112835374404,3.776759839207255,4.599420398242498,6.469103486958961,14.90137421707021,17.75264092736281,20.86566327007572,23.85715621202206,59.71383147853736,69.18918918918919,73.13195548489666,74.32114467408584,84.83306836248013,86.51192368839428,0,0,0.5301630653064503,98.92360832195357,98.95573941682063,99.04409992770503,99.14852598602297,0,52.87085672885347,53.64970114109763,53.75837710559681,65.31425466401015,65.78518384350662,85.11139286361167,0,0,0,0,0,33.72340425531915,41.32978723404256,43.29787234042553,47.97872340425532,58.56382978723404]],"container":"<table class=\"compact stripe hover\">\n  <thead>\n    <tr>\n      <th>Marker<\/th>\n      <th>Taxonomic rank<\/th>\n      <th>Total ASVs<\/th>\n      <th>Unassigned ASVs<\/th>\n      <th>Unassigned (%)<\/th>\n    <\/tr>\n  <\/thead>\n<\/table>","options":{"scrollY":"350px","scrollX":true,"paging":false,"searching":false,"info":false,"ordering":true,"order":[],"columnDefs":[{"targets":4,"render":"function(data, type, row, meta) {\n    return type !== 'display' ? data : DTWidget.formatRound(data, 2, 3, \",\", \".\", null);\n  }"},{"className":"dt-right","targets":[2,3,4]},{"name":"Marker","targets":0},{"name":"Rank","targets":1},{"name":"total_ASVs","targets":2},{"name":"n_unclassified_ASVs","targets":3},{"name":"percent_unclassified","targets":4}],"autoWidth":false,"orderClasses":false,"rowCallback":"function(row, data, displayNum, displayIndex, dataIndex) {\nvar value=data[4]; $(this.api().cell(row, 4).node()).css({'background':isNaN(parseFloat(value)) || value <= 0.000000 ? '' : 'linear-gradient(90.000000deg, transparent ' + Math.max(100.000000 - value, 0)/100.000000 * 100 + '%, #F4B183 ' + Math.max(100.000000 - value, 0)/100.000000 * 100 + '%)','background-size':'98% 85%','background-repeat':'no-repeat','background-position':'center'});\n}"}},"evals":["options.columnDefs.0.render","options.rowCallback"],"jsHooks":[]}</script>
 </div>
 </div>
 <div class="cell">
@@ -1631,8 +1638,8 @@ Figure&nbsp;5
 <span id="cb14-54"><a href="#cb14-54" aria-hidden="true" tabindex="-1"></a>  DT<span class="sc">::</span><span class="fu">formatRound</span>(<span class="st">"Genus_assigned_pct"</span>, <span class="at">digits =</span> <span class="dv">2</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
 </details>
 <div class="cell-output-display">
-<div class="datatables html-widget html-fill-item" id="htmlwidget-8ef0ee0e5a9acbeed4c7" style="width:100%;height:auto;"></div>
-<script type="application/json" data-for="htmlwidget-8ef0ee0e5a9acbeed4c7">{"x":{"filter":"none","vertical":false,"data":[["16S","18S","COI","MiFish","ITS","rbcL"],[6178,10694,15720,12449,5359,1873],[1915,8462,2383,119,1815,971],[30.99708643573972,79.12848326164205,15.15903307888041,0.9559000722949634,33.86825900354544,51.84196476241324],[414,756,319,11,84,70],[66,8143,2120,106,757,772],[66,953,358,13,81,172]],"container":"<table class=\"compact stripe hover\">\n  <thead>\n    <tr>\n      <th>Marker<\/th>\n      <th>Total ASVs<\/th>\n      <th>Genus-assigned ASVs<\/th>\n      <th>Genus assigned (%)<\/th>\n      <th>Unique genera<\/th>\n      <th>Species-assigned ASVs<\/th>\n      <th>Unique species<\/th>\n    <\/tr>\n  <\/thead>\n<\/table>","options":{"paging":false,"searching":false,"info":false,"scrollX":true,"columnDefs":[{"targets":3,"render":"function(data, type, row, meta) {\n    return type !== 'display' ? data : DTWidget.formatRound(data, 2, 3, \",\", \".\", null);\n  }"},{"className":"dt-right","targets":[1,2,3,4,5,6]},{"name":"Marker","targets":0},{"name":"Total_ASVs","targets":1},{"name":"Genus_assigned_ASVs","targets":2},{"name":"Genus_assigned_pct","targets":3},{"name":"Unique_genera","targets":4},{"name":"Species_assigned_ASVs","targets":5},{"name":"Unique_species","targets":6}],"order":[],"autoWidth":false,"orderClasses":false}},"evals":["options.columnDefs.0.render"],"jsHooks":[]}</script>
+<div class="datatables html-widget html-fill-item" id="htmlwidget-2ccd316e16c28befb18f" style="width:100%;height:auto;"></div>
+<script type="application/json" data-for="htmlwidget-2ccd316e16c28befb18f">{"x":{"filter":"none","vertical":false,"data":[["16S","18S","COI","MiFish","ITS","rbcL"],[6178,10694,15720,12449,5359,1873],[1915,8462,2383,119,1815,971],[30.99708643573972,79.12848326164205,15.15903307888041,0.9559000722949634,33.86825900354544,51.84196476241324],[414,756,319,11,84,70],[66,8143,2120,106,757,772],[66,953,358,13,81,172]],"container":"<table class=\"compact stripe hover\">\n  <thead>\n    <tr>\n      <th>Marker<\/th>\n      <th>Total ASVs<\/th>\n      <th>Genus-assigned ASVs<\/th>\n      <th>Genus assigned (%)<\/th>\n      <th>Unique genera<\/th>\n      <th>Species-assigned ASVs<\/th>\n      <th>Unique species<\/th>\n    <\/tr>\n  <\/thead>\n<\/table>","options":{"paging":false,"searching":false,"info":false,"scrollX":true,"columnDefs":[{"targets":3,"render":"function(data, type, row, meta) {\n    return type !== 'display' ? data : DTWidget.formatRound(data, 2, 3, \",\", \".\", null);\n  }"},{"className":"dt-right","targets":[1,2,3,4,5,6]},{"name":"Marker","targets":0},{"name":"Total_ASVs","targets":1},{"name":"Genus_assigned_ASVs","targets":2},{"name":"Genus_assigned_pct","targets":3},{"name":"Unique_genera","targets":4},{"name":"Species_assigned_ASVs","targets":5},{"name":"Unique_species","targets":6}],"order":[],"autoWidth":false,"orderClasses":false}},"evals":["options.columnDefs.0.render"],"jsHooks":[]}</script>
 </div>
 </div>
 <div class="cell">
@@ -1737,6 +1744,22 @@ Figure&nbsp;5
 </figure>
 </div>
 </div>
+</div>
+</section>
+<section id="export-phyloseq-objects" class="level2">
+<h2 class="anchored" data-anchor-id="export-phyloseq-objects">Export phyloseq objects</h2>
+<div class="cell">
+<details class="code-fold">
+<summary>Code</summary>
+<div class="code-copy-outer-scaffold"><div class="sourceCode cell-code" id="cb17"><pre class="sourceCode r code-with-copy"><code class="sourceCode r"><span id="cb17-1"><a href="#cb17-1" aria-hidden="true" tabindex="-1"></a>markers <span class="ot">&lt;-</span> <span class="fu">c</span>(<span class="st">"16S"</span>, <span class="st">"18S"</span>, <span class="st">"COI"</span>, <span class="st">"MiFish"</span>, <span class="st">"ITS"</span>, <span class="st">"rbcL"</span>)</span>
+<span id="cb17-2"><a href="#cb17-2" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-3"><a href="#cb17-3" aria-hidden="true" tabindex="-1"></a>ps_illumina <span class="ot">&lt;-</span> <span class="fu">setNames</span>(</span>
+<span id="cb17-4"><a href="#cb17-4" aria-hidden="true" tabindex="-1"></a>  <span class="fu">lapply</span>(markers, <span class="cf">function</span>(m) <span class="fu">get</span>(<span class="fu">paste0</span>(<span class="st">"ps_"</span>, m))),</span>
+<span id="cb17-5"><a href="#cb17-5" aria-hidden="true" tabindex="-1"></a>  markers</span>
+<span id="cb17-6"><a href="#cb17-6" aria-hidden="true" tabindex="-1"></a>)</span>
+<span id="cb17-7"><a href="#cb17-7" aria-hidden="true" tabindex="-1"></a></span>
+<span id="cb17-8"><a href="#cb17-8" aria-hidden="true" tabindex="-1"></a><span class="fu">saveRDS</span>(ps_illumina, <span class="st">"data/illumina/phyloseq_objects.rds"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>
+</details>
 </div>
 
 

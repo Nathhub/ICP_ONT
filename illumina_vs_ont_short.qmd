@@ -140,6 +140,126 @@ sample_validation <- purrr::map_dfr(markers, function(m) {
 knitr::kable(sample_validation)
 ```
 
+## Standardisation of taxonomic nomenclature
+
+```{r}
+#| label: clean-taxonomy
+#| cache: false
+
+clean_taxonomy <- function(ps, marker) {
+
+  tax <- as(tax_table(ps), "matrix")
+
+  # Standardise underscores and whitespace
+  tax[] <- gsub("_", " ", tax)
+  tax[] <- gsub("\\s+", " ", tax)
+  tax[] <- trimws(tax)
+
+  # Remove missing and unclassified labels
+  missing_labels <- c(
+    "", "na", "n/a", "nan", "none", "null",
+    "unclassified", "unassigned", "unknown",
+    "uncultured", "unidentified"
+  )
+
+  tax[tolower(tax) %in% missing_labels] <- NA_character_
+
+  # Remove appended numerical identifiers from COI taxonomy
+  if (marker == "COI") {
+    tax[] <- sub("\\s+[0-9]+$", "", tax)
+  }
+
+  # Remove unresolved taxonomic placeholders (X, XX, XXX, etc.)
+  placeholder_idx <- grepl("\\bX+$", tax)
+
+  tax[placeholder_idx] <- NA_character_
+
+  # Harmonise known alternative taxonomic spellings
+  tax[] <- gsub(
+    "\\bPseudonitzschia\\b",
+    "Pseudo-nitzschia",
+    tax
+  )
+
+  # Remove ambiguous species-level assignments
+  if ("Species" %in% colnames(tax)) {
+
+    ambiguous_species <- grepl(
+      "\\b(sp|spp|cf|aff)\\b\\.?|\\b(uncultured|unidentified|unclassified|unknown)\\b",
+      tax[, "Species"],
+      ignore.case = TRUE
+    )
+
+    tax[ambiguous_species, "Species"] <- NA_character_
+  }
+
+  tax_table(ps) <- tax_table(tax)
+
+  return(ps)
+}
+
+# Apply taxonomy cleaning to both platforms
+ps_illumina <- purrr::imap(ps_illumina, clean_taxonomy)
+ps_nanopore <- purrr::imap(ps_nanopore, clean_taxonomy)
+```
+
+## Reconstruction of missing rbcL phylum assignments
+
+Missing phylum-level assignments in the rbcL taxonomy tables were reconstructed from existing class- and family-level assignments. Sequence variants assigned to recognised diatom classes or families were classified as Bacillariophyta, while completely unassigned sequences remained unclassified. The same procedure was applied to both Illumina and Oxford Nanopore datasets.
+
+```{r}
+#| label: reconstruct-rbcl-phylum
+#| cache: false
+
+diatom_classes <- c(
+  "Bacillariophyceae",
+  "Biddulphiophyceae",
+  "Coscinodiscophyceae",
+  "Fragilariophyceae",
+  "Leptocylindrophyceae",
+  "Melosirophyceae",
+  "Plagiogrammaphyceae",
+  "Striatellaphyceae",
+  "Thalassiosirophyceae"
+)
+
+diatom_families <- c(
+  "Lauderiaceae",
+  "Heliopeltaceae",
+  "Skeletonemataceae",
+  "Asterolampraceae",
+  "Triceratiaceae",
+  "Stephanodiscaceae",
+  "Entomoneidaceae"
+)
+
+reconstruct_rbcl_phylum <- function(ps) {
+
+  tax <- as(tax_table(ps), "matrix")
+
+  # Identify diatoms based on class or family
+  is_diatom <- tax[, "Class"] %in% diatom_classes |
+    tax[, "Family"] %in% diatom_families
+
+  # Reconstruct missing phylum assignments
+  idx <- is.na(tax[, "Phylum"]) & is_diatom
+
+  tax[idx, "Phylum"] <- "Bacillariophyta"
+
+  tax_table(ps) <- tax_table(tax)
+
+  return(ps)
+}
+
+ps_illumina[["rbcL"]] <- reconstruct_rbcl_phylum(
+  ps_illumina[["rbcL"]]
+)
+
+ps_nanopore[["rbcL"]] <- reconstruct_rbcl_phylum(
+  ps_nanopore[["rbcL"]]
+)
+```
+
 ## Separation of environmental samples and controls
 
 ```{r}
@@ -228,6 +348,795 @@ taxonomy_comparison %>%
   kableExtra::collapse_rows(columns = 1, valign = "top")
 ```
 
+## Comparison of taxonomic richness
+
+```{r}
+#| label: plot-taxonomic-richness-bars
+#| fig-width: 12
+#| fig-height: 8
+#| fig-dpi: 300
+
+taxonomy_comparison %>%
+  dplyr::mutate(
+    Rank = factor(
+      Rank,
+      levels = c("Phylum", "Class", "Order",
+                 "Family", "Genus", "Species")
+    ),
+    Marker = factor(Marker, levels = markers)
+  ) %>%
+  tidyr::pivot_longer(
+    cols = c(Illumina, Nanopore),
+    names_to = "Platform",
+    values_to = "Richness"
+  ) %>%
+  ggplot(aes(x = Rank, y = Richness, fill = Platform)) +
+  geom_col(position = "dodge", width = 0.8) +
+  facet_wrap(~ Marker, scales = "free_y", ncol = 3) +
+  scale_fill_manual(
+    values = c(
+      "Illumina" = "#3978B8",
+      "Nanopore" = "#E39A43"
+    )
+  ) +
+  labs(
+    x = NULL,
+    y = "Number of unique taxonomic labels",
+    fill = "Sequencing platform"
+  ) +
+  theme_bw() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    strip.text = element_text(face = "bold"),
+    legend.position = "top"
+  )
+```
+
+### Combined line plot
+
+```{r}
+#| label: plot-taxonomic-richness-lines
+#| fig-width: 10
+#| fig-height: 6
+#| fig-dpi: 300
+
+taxonomy_comparison %>%
+  dplyr::mutate(
+    Rank = factor(
+      Rank,
+      levels = c("Phylum", "Class", "Order",
+                 "Family", "Genus", "Species")
+    ),
+    Marker = factor(Marker, levels = markers)
+  ) %>%
+  tidyr::pivot_longer(
+    cols = c(Illumina, Nanopore),
+    names_to = "Platform",
+    values_to = "Richness"
+  ) %>%
+  ggplot(aes(
+    x = Rank,
+    y = Richness,
+    colour = Marker,
+    linetype = Platform,
+    group = interaction(Marker, Platform)
+  )) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2.5) +
+  scale_colour_manual(
+    values = c(
+      "16S" = "#0072B2",
+      "18S" = "#009E73",
+      "COI" = "#D55E00",
+      "MiFish" = "#999999",
+      "ITS" = "#CC79A7",
+      "rbcL" = "#E69F00"
+    )
+  ) +
+  scale_linetype_manual(
+    values = c(
+      "Illumina" = "solid",
+      "Nanopore" = "dashed"
+    )
+  ) +
+  labs(
+    x = "Taxonomic rank",
+    y = "Taxonomic richness",
+    colour = "Molecular marker",
+    linetype = "Sequencing platform"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    legend.position = "top",
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank()
+  )
+```
+
+## Taxonomic assignment success based on read abundance
+
+```{r}
+#| label: taxonomic-assignment-reads
+#| cache: false
+
+ranks <- c("Phylum", "Class", "Order",
+           "Family", "Genus", "Species")
+
+calculate_read_assignment <- function(ps) {
+
+  # Remove taxa absent from environmental samples
+  ps <- prune_taxa(taxa_sums(ps) > 0, ps)
+
+  # Extract taxonomy and read abundances
+  tax <- as.data.frame(as(tax_table(ps), "matrix"))
+  reads <- taxa_sums(ps)
+
+  # Ensure taxonomy and read abundances are aligned
+  reads <- reads[rownames(tax)]
+
+  total_reads <- sum(reads)
+
+  purrr::map_dfr(intersect(ranks, colnames(tax)), function(rank) {
+
+    x <- trimws(as.character(tax[[rank]]))
+
+    # Identify successfully assigned taxa
+    assigned <- !is.na(x) &
+      !tolower(x) %in% c(
+        "", "na", "unclassified", "unknown",
+        "unassigned", "uncultured", "unidentified"
+      )
+
+    assigned_reads <- sum(reads[assigned])
+
+    tibble(
+      Rank = rank,
+      Total_reads = total_reads,
+      Assigned_reads = assigned_reads,
+      Unassigned_reads = total_reads - assigned_reads,
+      Percentage_assigned = 100 * assigned_reads / total_reads
+    )
+  })
+}
+
+read_assignment <- purrr::map_dfr(markers, function(m) {
+
+  ill <- calculate_read_assignment(ps_illumina_env[[m]]) %>%
+    dplyr::mutate(Platform = "Illumina")
+
+  ont <- calculate_read_assignment(ps_nanopore_env[[m]]) %>%
+    dplyr::mutate(Platform = "Nanopore")
+
+  dplyr::bind_rows(ill, ont) %>%
+    dplyr::mutate(Marker = m, .before = 1)
+})
+```
+
+```{r}
+#| label: table-read-assignment
+
+read_assignment %>%
+  dplyr::select(Marker, Rank, Platform, Percentage_assigned) %>%
+  tidyr::pivot_wider(
+    names_from = Platform,
+    values_from = Percentage_assigned
+  ) %>%
+  dplyr::mutate(
+    Difference = Illumina - Nanopore
+  ) %>%
+  knitr::kable(
+    digits = 2,
+    col.names = c(
+      "Marker",
+      "Rank",
+      "Illumina (%)",
+      "Nanopore (%)",
+      "Difference (pp)"
+    )
+  ) %>%
+  kableExtra::collapse_rows(columns = 1, valign = "top")
+```
+
+```{r}
+#| label: plot-read-assignment
+#| fig-width: 10
+#| fig-height: 6
+#| fig-dpi: 300
+#| fig-cap: "Percentage of reads taxonomically assigned at each taxonomic rank for Illumina and Oxford Nanopore short-amplicon metabarcoding."
+
+read_assignment %>%
+  dplyr::mutate(
+    Rank = factor(Rank, levels = ranks),
+    Marker = factor(Marker, levels = markers)
+  ) %>%
+  ggplot(aes(
+    x = Rank,
+    y = Percentage_assigned,
+    colour = Marker,
+    linetype = Platform,
+    group = interaction(Marker, Platform)
+  )) +
+  geom_line(linewidth = 0.9) +
+  geom_point(size = 2.5) +
+  scale_colour_manual(
+    values = c(
+      "16S" = "#0072B2",
+      "18S" = "#009E73",
+      "COI" = "#D55E00",
+      "MiFish" = "#999999",
+      "ITS" = "#CC79A7",
+      "rbcL" = "#E69F00"
+    )
+  ) +
+  scale_linetype_manual(
+    values = c(
+      "Illumina" = "solid",
+      "Nanopore" = "dashed"
+    )
+  ) +
+  scale_y_continuous(
+    limits = c(0, 100),
+    breaks = seq(0, 100, 20),
+    labels = function(x) paste0(x, "%")
+  ) +
+  labs(
+    x = "Taxonomic rank",
+    y = "Percentage of assigned reads",
+    colour = "Molecular marker",
+    linetype = "Sequencing platform"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    legend.position = "top",
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank()
+  )
+```
+
+# Taxonomic overlap
+
+## Comparison of taxonomic inventories
+
+```{r}
+#| label: calculate-taxonomic-overlap
+#| cache: false
+
+ranks <- c("Phylum", "Class", "Order",
+           "Family", "Genus", "Species")
+
+extract_unique_taxa <- function(ps, rank) {
+
+  # Retain only taxa observed in environmental samples
+  ps <- prune_taxa(taxa_sums(ps) > 0, ps)
+
+  tax <- as.data.frame(as(tax_table(ps), "matrix"))
+
+  if (!rank %in% colnames(tax)) {
+    return(character(0))
+  }
+
+  x <- trimws(as.character(tax[[rank]]))
+
+  # Remove missing and unclassified assignments
+  x <- x[!is.na(x) &
+           !tolower(x) %in% c(
+             "", "na", "n/a", "unclassified",
+             "unknown", "unassigned", "uncultured",
+             "unidentified"
+           )]
+
+  sort(unique(x))
+}
+
+taxonomic_overlap <- purrr::map_dfr(markers, function(m) {
+
+  ill <- ps_illumina_env[[m]]
+  ont <- ps_nanopore_env[[m]]
+
+  common_ranks <- ranks[
+    ranks %in% rank_names(ill) &
+    ranks %in% rank_names(ont)
+  ]
+
+  purrr::map_dfr(common_ranks, function(rank) {
+
+    taxa_ill <- extract_unique_taxa(ill, rank)
+    taxa_ont <- extract_unique_taxa(ont, rank)
+
+    shared <- intersect(taxa_ill, taxa_ont)
+    ill_only <- setdiff(taxa_ill, taxa_ont)
+    ont_only <- setdiff(taxa_ont, taxa_ill)
+    total <- union(taxa_ill, taxa_ont)
+
+    tibble(
+      Marker = m,
+      Rank = rank,
+      Illumina = length(taxa_ill),
+      Nanopore = length(taxa_ont),
+      Shared = length(shared),
+      Illumina_only = length(ill_only),
+      Nanopore_only = length(ont_only),
+      Combined = length(total),
+      Illumina_recovered_by_ONT =
+        ifelse(length(taxa_ill) > 0,
+               100 * length(shared) / length(taxa_ill),
+               NA_real_),
+      ONT_recovered_by_Illumina =
+        ifelse(length(taxa_ont) > 0,
+               100 * length(shared) / length(taxa_ont),
+               NA_real_),
+      Jaccard =
+        ifelse(length(total) > 0,
+               length(shared) / length(total),
+               NA_real_)
+    )
+  })
+})
+```
+
+```{r}
+#| label: table-taxonomic-overlap
+
+taxonomic_overlap %>%
+  knitr::kable(
+    digits = 2,
+    col.names = c(
+      "Marker",
+      "Rank",
+      "Illumina",
+      "Nanopore",
+      "Shared",
+      "Illumina only",
+      "Nanopore only",
+      "Combined",
+      "Illumina recovered by ONT (%)",
+      "ONT recovered by Illumina (%)",
+      "Jaccard"
+    )
+  ) %>%
+  kableExtra::collapse_rows(columns = 1, valign = "top") %>%
+  kableExtra::scroll_box(width = "100%")
+```
+
+## Visualisation of taxonomic overlap
+
+```{r}
+#| label: plot-taxonomic-overlap
+#| fig-width: 12
+#| fig-height: 8
+#| fig-dpi: 300
+
+taxonomic_overlap %>%
+  dplyr::mutate(
+    Rank = factor(Rank, levels = ranks),
+    Marker = factor(Marker, levels = markers)
+  ) %>%
+  tidyr::pivot_longer(
+    cols = c(Illumina_only, Shared, Nanopore_only),
+    names_to = "Detection",
+    values_to = "Richness"
+  ) %>%
+  dplyr::mutate(
+    Detection = factor(
+      Detection,
+      levels = c("Illumina_only", "Shared", "Nanopore_only"),
+      labels = c("Illumina only", "Shared", "Nanopore only")
+    )
+  ) %>%
+  ggplot(aes(x = Rank, y = Richness, fill = Detection)) +
+  geom_col(width = 0.8, position = position_stack(reverse = TRUE)) +
+  facet_wrap(~ Marker, scales = "free_y", ncol = 3) +
+  scale_fill_manual(
+    values = c(
+      "Illumina only" = "#3978B8",
+      "Shared" = "#70B6A1",
+      "Nanopore only" = "#E39A43"
+    )
+  ) +
+  labs(
+    x = "Taxonomic rank",
+    y = "Number of unique taxa",
+    fill = NULL
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    strip.text = element_text(face = "bold"),
+    legend.position = "top",
+    panel.grid.minor = element_blank()
+  )
+```
+
+```{r}
+#| label: plot-taxonomic-overlap-relative
+#| fig-width: 12
+#| fig-height: 8
+#| fig-dpi: 300
+
+taxonomic_overlap %>%
+  dplyr::mutate(
+    Rank = factor(Rank, levels = ranks),
+    Marker = factor(Marker, levels = markers)
+  ) %>%
+  tidyr::pivot_longer(
+    cols = c(Illumina_only, Shared, Nanopore_only),
+    names_to = "Detection",
+    values_to = "Richness"
+  ) %>%
+  dplyr::mutate(
+    Detection = factor(
+      Detection,
+      levels = c("Illumina_only", "Shared", "Nanopore_only"),
+      labels = c("Illumina only", "Shared", "Nanopore only")
+    )
+  ) %>%
+  ggplot(aes(x = Rank, y = Richness, fill = Detection)) +
+  geom_col(
+  width = 0.8,
+  position = position_fill(reverse = TRUE)
+) +
+scale_y_continuous(labels = scales::label_percent()) +
+  facet_wrap(~ Marker, scales = "free_y", ncol = 3) +
+  scale_fill_manual(
+    values = c(
+      "Illumina only" = "#3978B8",
+      "Shared" = "#70B6A1",
+      "Nanopore only" = "#E39A43"
+    )
+  ) +
+  labs(
+    x = "Taxonomic rank",
+    y = "Proportion of combined taxonomic richness",
+    fill = NULL
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    strip.text = element_text(face = "bold"),
+    legend.position = "top",
+    panel.grid.minor = element_blank()
+  )
+```
+
+These results suggest that **Nanopore predominantly recovers a subset of the biodiversity detected by Illumina**.
+
+## Identity of shared and exclusive taxa
+
+```{r}
+#| label: identify-shared-exclusive-taxa
+
+taxonomic_overlap_details <- purrr::map_dfr(markers, function(m) {
+
+  ill <- ps_illumina_env[[m]]
+  ont <- ps_nanopore_env[[m]]
+
+  common_ranks <- ranks[
+    ranks %in% rank_names(ill) &
+    ranks %in% rank_names(ont)
+  ]
+
+  purrr::map_dfr(common_ranks, function(rank) {
+
+    taxa_ill <- extract_unique_taxa(ill, rank)
+    taxa_ont <- extract_unique_taxa(ont, rank)
+
+    all_taxa <- union(taxa_ill, taxa_ont)
+
+    tibble(
+      Marker = m,
+      Rank = rank,
+      Taxon = all_taxa,
+      Illumina = all_taxa %in% taxa_ill,
+      Nanopore = all_taxa %in% taxa_ont
+    ) %>%
+      dplyr::mutate(
+        Detection = dplyr::case_when(
+          Illumina & Nanopore ~ "Shared",
+          Illumina ~ "Illumina only",
+          Nanopore ~ "Nanopore only"
+        )
+      )
+  })
+})
+```
+
+# Abundance and prevalence of shared and exclusive taxa
+
+## Calculation of taxon abundance and prevalence
+
+```{r}
+#| label: calculate-taxon-abundance-prevalence
+#| cache: false
+
+calculate_taxon_metrics <- function(ps, rank) {
+
+  ps <- prune_taxa(taxa_sums(ps) > 0, ps)
+
+  # Extract abundance matrix
+  otu <- as(otu_table(ps), "matrix")
+
+  if (!taxa_are_rows(ps)) {
+    otu <- t(otu)
+  }
+
+  # Extract taxonomy
+  tax <- as(tax_table(ps), "matrix")
+
+  # Align taxonomy with abundance matrix
+  tax <- tax[rownames(otu), , drop = FALSE]
+
+  # Total sequencing depth per sample
+  sample_depth <- colSums(otu)
+
+  # Remove samples with zero reads
+  otu <- otu[, sample_depth > 0, drop = FALSE]
+  sample_depth <- sample_depth[sample_depth > 0]
+
+  # Retain assigned taxa
+  assigned <- !is.na(tax[, rank])
+
+  # Aggregate reads by taxonomic identity
+  taxon_counts <- rowsum(
+    otu[assigned, , drop = FALSE],
+    group = tax[assigned, rank]
+  )
+
+  # Calculate sample-level relative abundances
+  taxon_relative <- sweep(
+    taxon_counts,
+    2,
+    sample_depth,
+    "/"
+  ) * 100
+
+  tibble(
+    Taxon = rownames(taxon_counts),
+    Total_reads = rowSums(taxon_counts),
+    Pooled_relative_abundance =
+      100 * rowSums(taxon_counts) / sum(sample_depth),
+    Mean_relative_abundance = rowMeans(taxon_relative),
+    Samples_detected = rowSums(taxon_counts > 0),
+    Total_samples = ncol(taxon_counts),
+    Prevalence = 100 * rowMeans(taxon_counts > 0)
+  )
+}
+```
+
+## Comparison of shared and Illumina-exclusive taxa
+
+```{r}
+#| label: abundance-prevalence-overlap
+#| cache: false
+
+ranks_to_compare <- c("Genus", "Species")
+
+# Exclude MiFish until the Nanopore dataset is available
+markers_to_compare <- setdiff(markers, "MiFish")
+
+taxon_detection_metrics <- purrr::map_dfr(
+  markers_to_compare,
+  function(m) {
+
+    purrr::map_dfr(ranks_to_compare, function(rank) {
+
+      calculate_taxon_metrics(
+        ps_illumina_env[[m]],
+        rank
+      ) %>%
+        dplyr::mutate(
+          Marker = m,
+          Rank = rank,
+          .before = 1
+        )
+    })
+  }
+) %>%
+  dplyr::left_join(
+    taxonomic_overlap_details %>%
+      dplyr::select(Marker, Rank, Taxon, Detection),
+    by = c("Marker", "Rank", "Taxon")
+  ) %>%
+  dplyr::filter(
+    Detection %in% c("Shared", "Illumina only")
+  )
+
+knitr::kable(head(taxon_detection_metrics, 10))
+```
+
+## Relative abundance of shared and exclusive taxa
+
+```{r}
+#| label: plot-abundance-by-detection
+#| fig-width: 13
+#| fig-height: 6
+#| fig-dpi: 300
+
+taxon_detection_metrics %>%
+  dplyr::mutate(
+    Marker = factor(Marker, levels = markers_to_compare),
+    Rank = factor(Rank, levels = ranks_to_compare),
+    Detection = factor(
+      Detection,
+      levels = c("Illumina only", "Shared")
+    )
+  ) %>%
+  ggplot(aes(
+    x = Detection,
+    y = Mean_relative_abundance,
+    fill = Detection
+  )) +
+  geom_boxplot(
+    width = 0.6,
+    outlier.alpha = 0.3
+  ) +
+  facet_grid(Rank ~ Marker) +
+  scale_y_log10(
+    labels = scales::label_number(suffix = "%")
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Illumina only" = "#3978B8",
+      "Shared" = "#70B6A1"
+    )
+  ) +
+  labs(
+    x = NULL,
+    y = "Mean relative abundance in Illumina (%)",
+    fill = NULL
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    legend.position = "top",
+    strip.text = element_text(face = "bold"),
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
+    panel.grid.minor = element_blank()
+  )
+```
+
+## Sample prevalence of shared and exclusive taxa
+
+```{r}
+#| label: plot-prevalence-by-detection
+#| fig-width: 13
+#| fig-height: 6
+#| fig-dpi: 300
+
+taxon_detection_metrics %>%
+  dplyr::mutate(
+    Marker = factor(Marker, levels = markers_to_compare),
+    Rank = factor(Rank, levels = ranks_to_compare),
+    Detection = factor(
+      Detection,
+      levels = c("Illumina only", "Shared")
+    )
+  ) %>%
+  ggplot(aes(
+    x = Detection,
+    y = Prevalence,
+    fill = Detection
+  )) +
+  geom_boxplot(
+    width = 0.6,
+    outlier.alpha = 0.3
+  ) +
+  facet_grid(Rank ~ Marker) +
+  scale_y_continuous(
+    limits = c(0, 100),
+    breaks = seq(0, 100, 25),
+    labels = scales::label_number(suffix = "%")
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Illumina only" = "#3978B8",
+      "Shared" = "#70B6A1"
+    )
+  ) +
+  labs(
+    x = NULL,
+    y = "Sample prevalence in Illumina (%)",
+    fill = NULL
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    legend.position = "top",
+    strip.text = element_text(face = "bold"),
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
+    panel.grid.minor = element_blank()
+  )
+```
+
+## Summary of abundance and prevalence
+
+```{r}
+#| label: summarise-abundance-prevalence
+
+taxon_metrics_summary <- taxon_detection_metrics %>%
+  dplyr::group_by(Marker, Rank, Detection) %>%
+  dplyr::summarise(
+    Number_of_taxa = dplyr::n(),
+    Median_reads = median(Total_reads),
+    Median_relative_abundance =
+      median(Mean_relative_abundance),
+    Median_prevalence = median(Prevalence),
+    Median_samples = median(Samples_detected),
+    .groups = "drop"
+  )
+
+taxon_metrics_summary %>%
+  knitr::kable(digits = 4)
+```
+
+## Probability of detection by Nanopore
+
+```{r}
+#| label: plot-detection-probability-abundance
+#| fig-width: 10
+#| fig-height: 5
+#| fig-dpi: 300
+
+taxon_detection_metrics %>%
+  dplyr::mutate(
+    Detected_by_ONT = as.integer(Detection == "Shared"),
+    Rank = factor(Rank, levels = ranks_to_compare),
+    Marker = factor(Marker, levels = markers_to_compare),
+    Log_abundance = log10(Mean_relative_abundance)
+  ) %>%
+  ggplot(aes(
+    x = Log_abundance,
+    y = Detected_by_ONT,
+    colour = Marker,
+    fill = Marker
+  )) +
+  geom_smooth(
+    method = "glm",
+    method.args = list(family = binomial()),
+    formula = y ~ x,
+    se = TRUE,
+    alpha = 0.10,
+    linewidth = 1
+  ) +
+  facet_wrap(~ Rank, nrow = 1) +
+  scale_colour_manual(
+    values = c(
+      "16S" = "#0072B2",
+      "18S" = "#009E73",
+      "COI" = "#D55E00",
+      "ITS" = "#CC79A7",
+      "rbcL" = "#E69F00"
+    )
+  ) +
+  scale_fill_manual(
+    values = c(
+      "16S" = "#0072B2",
+      "18S" = "#009E73",
+      "COI" = "#D55E00",
+      "ITS" = "#CC79A7",
+      "rbcL" = "#E69F00"
+    )
+  ) +
+  scale_x_continuous(
+    labels = function(x) {
+      paste0(scales::number(10^x), "%")
+    }
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent()
+  ) +
+  labs(
+    x = "Mean relative abundance in Illumina (log scale)",
+    y = "Probability of detection by Nanopore",
+    colour = "Molecular marker",
+    fill = "Molecular marker"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    legend.position = "top",
+    strip.text = element_text(face = "bold"),
+    panel.grid.minor = element_blank()
+  )
+```
 
 
 

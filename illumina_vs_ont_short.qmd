@@ -1138,5 +1138,747 @@ taxon_detection_metrics %>%
   )
 ```
 
+## Preparation of taxonomic abundance matrices
 
+```{r}
+#| label: prepare-community-matrices
+#| cache: false
 
+library(phyloseq)
+library(tidyverse)
+library(vegan)
+
+markers_ecology <- setdiff(markers, "MiFish")
+ranks_ecology <- c("Genus", "Species")
+
+aggregate_taxonomic_counts <- function(ps, rank) {
+
+  otu <- as(otu_table(ps), "matrix")
+
+  if (!taxa_are_rows(ps)) {
+    otu <- t(otu)
+  }
+
+  tax <- as(tax_table(ps), "matrix")
+  tax <- tax[rownames(otu), , drop = FALSE]
+
+  # Retain sequence variants assigned at the selected rank
+  assigned <- !is.na(tax[, rank])
+
+  # Aggregate reads by taxonomic identity
+  counts <- rowsum(
+    otu[assigned, , drop = FALSE],
+    group = tax[assigned, rank]
+  )
+
+  # Return samples as rows and taxa as columns
+  counts <- t(counts)
+
+  # Remove taxa with zero reads
+  counts <- counts[, colSums(counts) > 0, drop = FALSE]
+
+  counts
+}
+
+community_matrices <- setNames(
+  lapply(markers_ecology, function(m) {
+
+    setNames(
+      lapply(ranks_ecology, function(rank) {
+
+        ill <- aggregate_taxonomic_counts(
+          ps_illumina_env[[m]], rank
+        )
+
+        ont <- aggregate_taxonomic_counts(
+          ps_nanopore_env[[m]], rank
+        )
+
+        # Match samples between platforms
+        shared_samples <- intersect(
+          rownames(ill), rownames(ont)
+        )
+
+        ill <- ill[shared_samples, , drop = FALSE]
+        ont <- ont[shared_samples, , drop = FALSE]
+
+        # Exclude pairs with no assigned reads
+        keep <- rowSums(ill) > 0 & rowSums(ont) > 0
+
+        ill <- ill[keep, , drop = FALSE]
+        ont <- ont[keep, , drop = FALSE]
+
+        stopifnot(identical(rownames(ill), rownames(ont)))
+
+        list(Illumina = ill, Nanopore = ont)
+
+      }),
+      ranks_ecology
+    )
+
+  }),
+  markers_ecology
+)
+```
+
+## Sequencing depth of taxonomically assigned reads
+
+```{r}
+#| label: assigned-sequencing-depth
+#| cache: false
+
+sequencing_depth <- purrr::map_dfr(
+  markers_ecology, function(m) {
+
+    purrr::map_dfr(ranks_ecology, function(rank) {
+
+      x <- community_matrices[[m]][[rank]]
+
+      tibble(
+        Marker = m,
+        Rank = rank,
+        Sample = rownames(x$Illumina),
+        Illumina = rowSums(x$Illumina),
+        Nanopore = rowSums(x$Nanopore)
+      )
+    })
+  }
+)
+
+depth_summary <- sequencing_depth %>%
+  tidyr::pivot_longer(
+    cols = c(Illumina, Nanopore),
+    names_to = "Platform",
+    values_to = "Reads"
+  ) %>%
+  dplyr::group_by(Marker, Rank, Platform) %>%
+  dplyr::summarise(
+    Samples = dplyr::n(),
+    Minimum = min(Reads),
+    Q25 = quantile(Reads, 0.25),
+    Median = median(Reads),
+    Mean = mean(Reads),
+    Maximum = max(Reads),
+    .groups = "drop"
+  )
+
+knitr::kable(
+  depth_summary,
+  digits = 0,
+  format.args = list(big.mark = ",")
+)
+```
+
+```{r}
+#| label: plot-assigned-sequencing-depth
+#| fig-width: 13
+#| fig-height: 6
+#| fig-dpi: 300
+
+sequencing_depth %>%
+  tidyr::pivot_longer(
+    cols = c(Illumina, Nanopore),
+    names_to = "Platform",
+    values_to = "Reads"
+  ) %>%
+  ggplot(aes(Platform, Reads, fill = Platform)) +
+  geom_boxplot(width = 0.6, outlier.shape = NA) +
+  geom_jitter(width = 0.12, alpha = 0.5, size = 1.5) +
+  facet_grid(Rank ~ Marker) +
+  scale_y_log10(
+    labels = scales::label_comma()
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Illumina" = "#3978B8",
+      "Nanopore" = "#E39A43"
+    )
+  ) +
+  labs(
+    x = NULL,
+    y = "Taxonomically assigned reads",
+    fill = NULL
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    legend.position = "top",
+    axis.text.x = element_blank(),
+    axis.ticks.x = element_blank(),
+    strip.text = element_text(face = "bold")
+  )
+```
+
+## Read-based taxonomic rarefaction curves
+
+```{r}
+#| label: calculate-taxonomic-rarefaction
+#| cache: false
+#| warning: false
+
+calculate_rarefaction <- function(mat) {
+
+  purrr::map_dfr(seq_len(nrow(mat)), function(i) {
+
+    counts <- mat[i, ]
+    total <- sum(counts)
+
+    depths <- unique(
+      round(exp(seq(
+        log(1),
+        log(total),
+        length.out = 40
+      )))
+    )
+
+    tibble(
+      Sample = rownames(mat)[i],
+      Reads = depths,
+      Richness = vapply(
+        depths,
+        function(d) {
+          as.numeric(
+            vegan::rarefy(
+              matrix(counts, nrow = 1),
+              sample = d
+            )
+          )
+        },
+        numeric(1)
+      )
+    )
+  })
+}
+
+rarefaction_results <- purrr::map_dfr(
+  markers_ecology, function(m) {
+
+    purrr::map_dfr(ranks_ecology, function(rank) {
+
+      x <- community_matrices[[m]][[rank]]
+
+      purrr::imap_dfr(x, function(mat, platform) {
+
+        calculate_rarefaction(mat) %>%
+          dplyr::mutate(
+            Marker = m,
+            Rank = rank,
+            Platform = platform
+          )
+
+      })
+    })
+  }
+)
+```
+
+```{r}
+#| label: plot-taxonomic-rarefaction
+#| fig-width: 14
+#| fig-height: 7
+#| fig-dpi: 300
+
+rarefaction_results %>%
+  ggplot(aes(
+    x = Reads,
+    y = Richness,
+    colour = Platform,
+    group = interaction(Sample, Platform)
+  )) +
+  geom_line(alpha = 0.45, linewidth = 0.6) +
+  facet_wrap(
+    ~ Rank + Marker,
+    scales = "free",
+    ncol = 5
+  ) +
+  scale_colour_manual(
+    values = c(
+      "Illumina" = "#3978B8",
+      "Nanopore" = "#E39A43"
+    )
+  ) +
+  scale_x_log10(
+    labels = scales::label_comma()
+  ) +
+  labs(
+    x = "Number of taxonomically assigned reads",
+    y = "Expected taxonomic richness",
+    colour = NULL
+  ) +
+  theme_bw(base_size = 11) +
+  theme(
+    legend.position = "top",
+    strip.text = element_text(face = "bold"),
+    panel.grid.minor = element_blank()
+  )
+```
+
+## Paired sequencing depth standardisation
+
+```{r}
+#| label: paired-rarefied-richness
+#| cache: false
+#| warning: false
+
+# Rarefy each sample to its corresponding depth
+rarefy_per_sample <- function(mat, depths) {
+
+  stopifnot(nrow(mat) == length(depths))
+  stopifnot(all(depths <= rowSums(mat)))
+  stopifnot(all(depths > 0))
+
+  vapply(seq_len(nrow(mat)), function(i) {
+
+    as.numeric(
+      vegan::rarefy(
+        mat[i, , drop = FALSE],
+        sample = depths[i]
+      )
+    )
+
+  }, numeric(1))
+}
+
+rarefied_richness <- purrr::map_dfr(
+  markers_ecology, function(m) {
+
+    purrr::map_dfr(ranks_ecology, function(rank) {
+
+      x <- community_matrices[[m]][[rank]]
+
+      ill <- x$Illumina
+      ont <- x$Nanopore
+
+      # Confirm that samples are correctly paired
+      stopifnot(identical(rownames(ill), rownames(ont)))
+
+      # Determine the minimum depth for each sample pair
+      depth <- pmin(
+        rowSums(ill),
+        rowSums(ont)
+      )
+
+      tibble(
+        Marker = m,
+        Rank = rank,
+        Sample = rownames(ill),
+        Rarefaction_depth = depth,
+        Illumina_observed = rowSums(ill > 0),
+        Nanopore_observed = rowSums(ont > 0),
+        Illumina_rarefied = rarefy_per_sample(ill, depth),
+        Nanopore_rarefied = rarefy_per_sample(ont, depth)
+      )
+    })
+  }
+)
+
+knitr::kable(head(rarefied_richness, 10), digits = 2)
+```
+
+```{r}
+#| label: plot-observed-rarefied-richness
+#| fig-width: 14
+#| fig-height: 7
+#| fig-dpi: 300
+
+rarefied_richness %>%
+  tidyr::pivot_longer(
+    cols = c(
+      Illumina_observed, Nanopore_observed,
+      Illumina_rarefied, Nanopore_rarefied
+    ),
+    names_to = c("Platform", "Standardisation"),
+    names_sep = "_",
+    values_to = "Richness"
+  ) %>%
+  dplyr::mutate(
+    Standardisation = factor(
+      Standardisation,
+      levels = c("observed", "rarefied"),
+      labels = c("Observed", "Rarefied")
+    )
+  ) %>%
+  ggplot(aes(
+    x = Standardisation,
+    y = Richness,
+    fill = Platform
+  )) +
+  geom_boxplot(
+    position = position_dodge(width = 0.8),
+    width = 0.7
+  ) +
+  facet_wrap(
+    ~ Rank + Marker,
+    scales = "free_y",
+    ncol = 5
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Illumina" = "#3978B8",
+      "Nanopore" = "#E39A43"
+    )
+  ) +
+  labs(
+    x = NULL,
+    y = "Taxonomic richness",
+    fill = NULL
+  ) +
+  theme_bw(base_size = 11) +
+  theme(
+    legend.position = "top",
+    strip.text = element_text(face = "bold")
+  )
+```
+
+Standardisation of sequencing depth based on the number of taxonomically assigned reads only marginally reduced differences in taxonomic richness between Illumina and Oxford Nanopore sequencing. Substantial differences persisted for 16S, 18S and ITS, indicating that differences in sequencing depth alone could not explain the reduced richness recovered by Nanopore. In contrast, COI and rbcL exhibited comparable sample-level richness, particularly at species level. These findings demonstrate that the magnitude of richness differences between sequencing workflows is strongly marker-dependent and highlight the importance of distinguishing sample-level diversity from pooled taxonomic richness.
+
+## Statistical comparison of rarefied richness
+
+```{r}
+#| label: test-rarefied-richness
+#| cache: false
+
+richness_tests <- rarefied_richness %>%
+  dplyr::group_by(Marker, Rank) %>%
+  dplyr::summarise(
+    N = dplyr::n(),
+
+    Median_Illumina = median(Illumina_rarefied),
+    Median_Nanopore = median(Nanopore_rarefied),
+
+    Median_difference = median(
+      Nanopore_rarefied - Illumina_rarefied
+    ),
+
+    Relative_richness = median(
+      100 * Nanopore_rarefied / Illumina_rarefied
+    ),
+
+    Spearman_rho = cor(
+      Illumina_rarefied,
+      Nanopore_rarefied,
+      method = "spearman"
+    ),
+
+    P_value = wilcox.test(
+      Illumina_rarefied,
+      Nanopore_rarefied,
+      paired = TRUE,
+      exact = FALSE
+    )$p.value,
+
+    .groups = "drop"
+  ) %>%
+  dplyr::mutate(
+    Adjusted_p = p.adjust(P_value, method = "BH")
+  )
+
+knitr::kable(richness_tests, digits = 3)
+```
+
+# Alpha diversity
+
+## Calculation of Hill numbers
+
+```{r}
+#| label: calculate-hill-diversity
+#| cache: false
+
+alpha_diversity <- purrr::map_dfr(
+  markers_ecology, function(m) {
+
+    purrr::map_dfr(ranks_ecology, function(rank) {
+
+      x <- community_matrices[[m]][[rank]]
+
+      purrr::imap_dfr(x, function(mat, platform) {
+
+        tibble(
+          Marker = m,
+          Rank = rank,
+          Platform = platform,
+          Sample = rownames(mat),
+          q0 = vegan::specnumber(mat),
+          q1 = exp(
+            vegan::diversity(mat, index = "shannon")
+          ),
+          q2 = vegan::diversity(
+            mat, index = "invsimpson"
+          )
+        )
+      })
+    })
+  }
+)
+```
+
+```{r}
+#| label: plot-alpha-diversity-agreement
+#| fig-width: 14
+#| fig-height: 9
+#| fig-dpi: 300
+
+alpha_paired <- alpha_diversity %>%
+  tidyr::pivot_longer(
+    cols = c(q0, q1, q2),
+    names_to = "Diversity",
+    values_to = "Value"
+  ) %>%
+  tidyr::pivot_wider(
+    names_from = Platform,
+    values_from = Value
+  )
+
+alpha_paired %>%
+  dplyr::filter(Rank == "Genus") %>%
+  ggplot(aes(Illumina, Nanopore)) +
+  geom_abline(
+    slope = 1,
+    intercept = 0,
+    linetype = "dashed",
+    colour = "grey50"
+  ) +
+  geom_point(
+    colour = "#3978B8",
+    size = 2.5,
+    alpha = 0.7
+  ) +
+  geom_smooth(
+    method = "lm",
+    formula = y ~ x,
+    se = TRUE
+  ) +
+  facet_wrap(
+    ~ Diversity + Marker,
+    scales = "free",
+    ncol = 5
+  ) +
+  labs(
+    x = "Illumina diversity",
+    y = "Nanopore diversity"
+  ) +
+  theme_bw(base_size = 11) +
+  theme(
+    strip.text = element_text(face = "bold")
+  )
+```
+
+## Correlation of alpha diversity between platforms
+
+```{r}
+#| label: alpha-diversity-correlations
+#| cache: false
+
+alpha_correlations <- alpha_paired %>%
+  dplyr::group_by(Marker, Rank, Diversity) %>%
+  dplyr::summarise(
+    N = dplyr::n(),
+    Spearman_rho = cor(
+      Illumina,
+      Nanopore,
+      method = "spearman"
+    ),
+    Median_Illumina = median(Illumina),
+    Median_Nanopore = median(Nanopore),
+    Median_difference = median(Nanopore - Illumina),
+    Median_ratio = median(Nanopore / Illumina),
+    .groups = "drop"
+  )
+
+knitr::kable(alpha_correlations, digits = 3)
+```
+
+# Beta diversity
+
+## Calculation of community dissimilarities
+
+```{r}
+#| label: calculate-beta-diversity
+#| cache: false
+
+calculate_beta <- function(mat) {
+
+  relative <- vegan::decostand(
+    mat, method = "total"
+  )
+
+  hellinger <- vegan::decostand(
+    mat, method = "hellinger"
+  )
+
+  list(
+    Jaccard = vegan::vegdist(
+      mat,
+      method = "jaccard",
+      binary = TRUE
+    ),
+    Bray_Curtis = vegan::vegdist(
+      relative,
+      method = "bray"
+    ),
+    Hellinger = dist(hellinger)
+  )
+}
+
+beta_matrices <- purrr::map(
+  community_matrices, function(marker_data) {
+
+    purrr::map(marker_data, function(rank_data) {
+
+      purrr::map(rank_data, calculate_beta)
+
+    })
+  }
+)
+```
+
+## Agreement of community dissimilarities
+
+```{r}
+#| label: beta-diversity-correlations
+#| cache: false
+
+beta_correlations <- purrr::map_dfr(
+  markers_ecology, function(m) {
+
+    purrr::map_dfr(ranks_ecology, function(rank) {
+
+      x <- beta_matrices[[m]][[rank]]
+
+      purrr::map_dfr(names(x$Illumina), function(metric) {
+
+        ill <- x$Illumina[[metric]]
+        ont <- x$Nanopore[[metric]]
+
+        stopifnot(
+          identical(
+            attr(ill, "Labels"),
+            attr(ont, "Labels")
+          )
+        )
+
+        tibble(
+          Marker = m,
+          Rank = rank,
+          Metric = metric,
+          Spearman_rho = cor(
+            as.vector(ill),
+            as.vector(ont),
+            method = "spearman"
+          )
+        )
+      })
+    })
+  }
+)
+
+knitr::kable(beta_correlations, digits = 3)
+```
+
+## Assessment of ITS taxonomic classification
+
+```{r}
+#| label: assess-its-classification
+#| cache: false
+
+its_classification <- purrr::map_dfr(
+  c("Illumina", "Nanopore"), function(platform) {
+
+    ps <- if (platform == "Illumina") {
+      ps_illumina_env[["ITS"]]
+    } else {
+      ps_nanopore_env[["ITS"]]
+    }
+
+    ps <- prune_taxa(taxa_sums(ps) > 0, ps)
+
+    tax <- as.data.frame(as(tax_table(ps), "matrix"))
+    tax$Reads <- taxa_sums(ps)[rownames(tax)]
+
+    tax %>%
+      dplyr::mutate(
+        Classification = dplyr::case_when(
+          is.na(Genus) |
+            tolower(trimws(Genus)) %in%
+              c("", "na", "unclassified", "unknown") ~
+            "Unassigned",
+
+          grepl("Fungi gen Incertae sedis",
+                Genus, ignore.case = TRUE) ~
+            "Fungi Incertae sedis",
+
+          grepl("Incertae sedis",
+                Genus, ignore.case = TRUE) ~
+            "Other unresolved",
+
+          TRUE ~ "Genus assigned"
+        )
+      ) %>%
+      dplyr::group_by(Classification) %>%
+      dplyr::summarise(
+        Sequence_variants = dplyr::n(),
+        Reads = sum(Reads),
+        .groups = "drop"
+      ) %>%
+      dplyr::mutate(
+        Percentage_variants =
+          100 * Sequence_variants / sum(Sequence_variants),
+        Percentage_reads =
+          100 * Reads / sum(Reads),
+        Platform = platform,
+        .before = 1
+      )
+  }
+)
+
+knitr::kable(its_classification, digits = 2)
+```
+
+```{r}
+#| label: plot-its-classification
+#| fig-width: 8
+#| fig-height: 5
+#| fig-dpi: 300
+
+its_classification %>%
+  tidyr::pivot_longer(
+    cols = c(Percentage_variants, Percentage_reads),
+    names_to = "Metric",
+    values_to = "Percentage"
+  ) %>%
+  dplyr::mutate(
+    Metric = factor(
+      Metric,
+      levels = c("Percentage_variants", "Percentage_reads"),
+      labels = c("Sequence variants", "Reads")
+    )
+  ) %>%
+  ggplot(aes(
+    x = Platform,
+    y = Percentage,
+    fill = Classification
+  )) +
+  geom_col(width = 0.65) +
+  facet_wrap(~ Metric) +
+  scale_fill_manual(
+    values = c(
+      "Genus assigned" = "#70B6A1",
+      "Fungi Incertae sedis" = "#E39A43",
+      "Other unresolved" = "#E9C46A",
+      "Unassigned" = "#BDBDBD"
+    )
+  ) +
+  scale_y_continuous(
+    labels = scales::label_number(suffix = "%")
+  ) +
+  labs(
+    x = NULL,
+    y = "Percentage",
+    fill = "Taxonomic classification"
+  ) +
+  theme_bw(base_size = 12) +
+  theme(
+    legend.position = "top",
+    strip.text = element_text(face = "bold"),
+    panel.grid.minor = element_blank()
+  )
+```

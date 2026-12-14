@@ -88,10 +88,9 @@ p_cutadapt <- cutadapt %>%
 print(p_cutadapt)
 ```
 
-
 ## OTU table construction - 16S
 
-Consensus sequences generated independently for each sample using `amplicon_sorter` were combined into a single FASTA file. Sequences were dereplicated using VSEARCH (`--derep_fulllength --strand both`) to retain unique sequences at 100% identity, accounting for reverse complements. This reduced 6,791 consensus sequences to **2,118 unique sequence variants (OTUs)**.
+Consensus sequences generated independently for each sample using `amplicon_sorter` were combined into a single FASTA file. Sequences were dereplicated using VSEARCH (`--derep_fulllength --strand both`) to retain unique sequences at 100% identity, accounting for reverse complements. 
 
 Original primer-trimmed and quality-filtered Nanopore reads were mapped against these OTUs using Minimap2 (`map-ont`). Primary alignments were extracted, excluding secondary, supplementary and unmapped alignments. Reads were retained if they met the following criteria:
 
@@ -101,36 +100,66 @@ Original primer-trimmed and quality-filtered Nanopore reads were mapped against 
 
 Read counts per OTU were aggregated across all 33 samples and two controls to generate the OTU abundance table.
 
-**Results:** A total of 4,340,358 reads were assigned to 2,118 OTUs across 35 samples and controls. Of these, 1,703 OTUs received at least one read, while 415 had zero assigned reads. The latter may reflect ambiguous mapping between closely related sequence variants or alignment filtering and require further investigation.
+**Code**:
+
+```bash
+mamba activate ont
+
+# Define marker
+MARKER="ITS"
+
+# Define directories
+BASE_DIR="${MARKER}_short"
+SORTED_DIR="${BASE_DIR}/${MARKER}_sorted"
+FILTERED_DIR="${BASE_DIR}/${MARKER}_filtered"
+OTU_DIR="${BASE_DIR}/OTU_analysis"
+
+# Check input files
+ls "${SORTED_DIR}"/*/consensusfile.fasta | wc -l
+ls "${FILTERED_DIR}"/*_filtered.fastq.gz | wc -l
+
+# Create analysis directories
+mkdir -p "${OTU_DIR}"/{mapping,qc,counts}
+
+# Combine all amplicon_sorter consensus sequences
+cat "${SORTED_DIR}"/*/consensusfile.fasta \
+    > "${OTU_DIR}/all_consensus.fasta"
+
+# Dereplicate identical sequences, including reverse complements
+vsearch \
+    --derep_fulllength "${OTU_DIR}/all_consensus.fasta" \
+    --strand both \
+    --output "${OTU_DIR}/otu_representatives_final.fasta" \
+    --relabel OTU_ \
+    --uc "${OTU_DIR}/dereplication_final.uc"
+
+# Check number of consensus sequences and unique OTUs
+echo "Total consensus sequences:"
+grep -c '^>' "${OTU_DIR}/all_consensus.fasta"
+
+echo "Unique OTUs:"
+grep -c '^>' "${OTU_DIR}/otu_representatives_final.fasta"
+
+# Build minimap2 reference index
+minimap2 -x map-ont \
+    -d "${OTU_DIR}/otu_reference.mmi" \
+    "${OTU_DIR}/otu_representatives_final.fasta"
+
+# Map reads against OTU representatives
+bash scripts/map_all_samples.sh "${MARKER}"
+
+# Build OTU abundance table
+python scripts/build_otu_table.py "${MARKER}"
+```
 
 **Outputs:** `otu_table.tsv`, `otu_representatives_final.fasta` and `mapping_qc.tsv`.
 
 ::: {.callout-note}
 ## Zero-abundance OTUs
-Of the 2,118 unique consensus variants, 1,703 recruited at least one read after filtering, while 415 (19.6%) had zero assigned reads. Among the latter, 333 (80.2%) received primary alignments that failed the ≥95% identity and/or coverage criteria, 81 (19.5%) received only secondary alignments, and one (0.2%) received no alignments. 
-
-These results indicate that zero-abundance variants primarily resulted from alignment filtering and competition among closely related consensus sequences rather than complete failure of read recruitment.
-
-Importantly, each retained sequencing read was counted only once, using its primary Minimap2 alignment. Overall, 4,340,358 reads (97.3% of input reads) were assigned to OTUs. Although closely related variants may compete for read assignments, this uncertainty may be reduced by aggregating abundances at higher taxonomic ranks following taxonomic classification.
+OTU abundances were determined by mapping filtered reads against the dereplicated consensus sequences using Minimap2. To avoid double counting, only primary alignments meeting ≥95% sequence identity and ≥95% coverage were retained. OTUs with zero assigned reads were excluded from downstream analyses, as their absence primarily reflects stringent alignment filtering and competition among closely related consensus sequences. Potential ambiguity in read assignment between closely related OTUs may be mitigated by aggregating abundances at higher taxonomic ranks following taxonomic classification.
 ::: 
 
-The OTU count table (otu_table.tsv) and representative sequences (otu_representatives_final.fasta) were imported into R and saved as otu.rds. Taxonomy was assigned using DADA2 assignTaxonomy() and addSpecies() against SILVA v138.2, generating taxa.rds and taxa_bootstrap.rds.
-
-Taxonomic assignment was successful for 99.8% of reads at phylum level, 84.8% at family level, 70.7% at genus level and 3.1% at species level. The OTU table, taxonomy and representative sequences were then combined into a phyloseq object for downstream analyses.
-
-**Now let's repeat that for 18S!**
-
-## 18S OTU table and taxonomic assignment workflow
-
-| Step | Tool | Output |
-|---|---|---|
-| 1. Combine consensus sequences | Bash | `all_consensus.fasta` |
-| 2. Dereplicate at 100% identity | VSEARCH | `otu_representatives_final.fasta` |
-| 3. Build reference index | Minimap2 | `otu_reference.mmi` |
-| 4. Map original reads | `map_all_samples.sh` | Sorted BAM files |
-| 5. Generate OTU read counts | `build_otu_table.py` | `otu_table.tsv`, `mapping_qc.tsv` |
-| 6. Assign taxonomy | DADA2 + PR2 | `taxa.rds`, `taxa_bootstrap.rds` |
-
+The OTU count table (otu_table.tsv) and representative sequences (otu_representatives_final.fasta) were imported into R and saved as otu.rds. Taxonomy was assigned using DADA2 assignTaxonomy() and addSpecies() (if possible), generating taxa.rds and taxa_bootstrap.rds.
 
 ## Comparison of OTU recovery across molecular markers
 
@@ -149,9 +178,7 @@ Taxonomic assignment was successful for 99.8% of reads at phylum level, 84.8% at
 A detailed comparison of COI taxonomic assignments using eKOI, MZG and MIDORI2-VSEARCH, including taxonomic coverage, database agreement and final taxonomy integration, is available in the [**supplementary COI taxonomy report**](nanopore_coi_taxonomy.qmd).
 :::
 
-
 # 📦 Building the phyloseq objects
-
 
 ```{r making_ps_objects_ont}
 

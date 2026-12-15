@@ -1,0 +1,316 @@
+---
+title: "MiFish – Nanopore read-level taxonomy"
+subtitle: "Recovery of fish 12S rRNA sequences following non-specific PCR amplification"
+toc: true
+toc-depth: 2
+number-sections: true
+code-fold: true
+execute:
+  echo: true
+  message: false
+params:
+  results_file: "data/MiFish/mifish_12S_ONT_results.rds"
+  alignments_file: "data/MiFish/mifish_12S_ONT_alignments.rds"
+---
+
+```{r}
+#| label: setup-mifish
+#| include: false
+library(tidyverse)
+
+mifish_results <- readRDS(params$results_file)
+sample_qc <- mifish_results$sample_qc
+combined_tax <- mifish_results$combined_tax
+blast_tax_exploratory <- mifish_results$blast_tax_exploratory
+
+# Separate chloroplast assignments from the other bacterial lineages.
+classify_origin <- function(x) {
+  x %>% mutate(Origin = case_when(
+    Class == "Actinopteri" ~ "Fish",
+    Order == "Chloroplast" ~ "Chloroplast",
+    Domain == "Bacteria" ~ "Other bacteria",
+    TRUE ~ "Other / unresolved"
+  ))
+}
+combined_tax <- classify_origin(combined_tax)
+blast_tax_exploratory <- classify_origin(blast_tax_exploratory)
+fish_tax <- combined_tax %>% filter(Origin == "Fish")
+
+stopifnot(!anyDuplicated(combined_tax$Query),
+          !anyDuplicated(sample_qc$Sample),
+          all(combined_tax$Sample %in% sample_qc$Sample),
+          sum(sample_qc$Assigned_reads) == nrow(combined_tax),
+          sum(sample_qc$Fish_reads) == nrow(fish_tax),
+          all(sample_qc$Input_reads >= sample_qc$Assigned_reads))
+
+sample_levels <- c(sort(sample_qc$Sample[grepl("^sample", sample_qc$Sample)]),
+                   sort(sample_qc$Sample[!grepl("^sample", sample_qc$Sample)]))
+sample_labels <- function(x) {
+  x %>% str_remove("_barcode[0-9]+$") %>%
+    str_replace("^sample", "S") %>%
+    str_replace("^filter_control$", "Filter control") %>%
+    str_replace("^negative_control$", "Negative control")
+}
+origin_levels <- c("Fish", "Chloroplast", "Other bacteria",
+                   "Other / unresolved", "Unmatched")
+origin_colours <- c("Fish" = "#2171B5", "Chloroplast" = "#369B68",
+                    "Other bacteria" = "#CB8842", "Other / unresolved" = "#8874A5",
+                    "Unmatched" = "#C7CBD0")
+method_levels <- c("VSEARCH", "BLAST")
+fmt_n <- function(x) format(x, big.mark = ",", scientific = FALSE, trim = TRUE)
+fmt_pct <- function(x) sprintf("%.1f%%", x)
+n_input <- sum(sample_qc$Input_reads)
+n_vsearch <- sum(combined_tax$Method == "VSEARCH")
+n_blast <- sum(combined_tax$Method == "BLAST")
+n_fish <- nrow(fish_tax)
+n_unmatched <- n_input - nrow(combined_tax)
+n_bio <- sum(sample_qc$SampleType == "Biological")
+n_bio_fish <- sum(sample_qc$SampleType == "Biological" & sample_qc$Fish_reads > 0)
+
+# Optional file: only used for the assignment sensitivity analysis.
+has_alignments <- file.exists(params$alignments_file)
+if (has_alignments) alignments <- readRDS(params$alignments_file)
+```
+
+# Background and analytical strategy
+
+The MiFish-U assay was intended to target a short region (~170 bp, excluding primers) of the fish mitochondrial 12S rRNA gene. However, the original PCR products were dominated by longer, non-target sequences. In the long-amplicon workflow, amplicon_sorter generated 1,709 consensus sequences (245–261 bp, mean approximately 256 bp), which were reduced to 770 unique representatives by full-length dereplication. Preliminary BLAST screening of the five most abundant representatives indicated bacterial 16S rRNA amplification for most of them. The long-amplicon results are described here as context; they are not included in the short-read diversity analyses below.
+
+To recover the intended fish signal, a separate set of reads was generated using Cutadapt with the MiFish-U linked primers in both orientations, an error rate of 0.2, a minimum overlap of 15 bp and a retained length of 140–200 bp. The resulting candidate reads were classified individually, rather than through consensus generation, because of the very low read depth per sample. Length and primer matching alone do not establish fish origin.
+
+The taxonomy workflow used the July 2026 [Mitohelper reference datasets](https://zenodo.org/records/21326269) (12S, 16S and 18S; [Lim & Thompson, 2021](https://doi.org/10.1002/edn3.187)). The full reference dataset contained 478,668 records. In silico primer extraction (20% error rate, minimum overlap 15 bp, length 100–400 bp) produced 17,662 reference amplicons.
+
+| Step | Reference | Alignment criteria | Assignment |
+|---|---|---|---|
+| VSEARCH | Primer-extracted Mitohelper | Global alignment, ≥95% identity, ≥95% query and target coverage | LCA of equally highest-identity hits |
+| BLASTn (rescue) | Full Mitohelper | Local alignment, ≥95% identity and query coverage | LCA of equally highest-bit-score qualifying hits |
+| BLASTn (exploratory) | Full Mitohelper | ≥85% identity, ≥80% query coverage | LCA of equally highest-bit-score qualifying hits |
+
+BLAST was performed only on reads unmatched by VSEARCH. The exploratory BLAST results are used to investigate non-target amplification and are not added to the primary dataset. For local alignments, target coverage was not required because reference sequences can be substantially longer than the query. The VSEARCH and BLAST criteria therefore do not imply identical assignment confidence.
+
+# Recovery of candidate fish reads
+
+After primer and length filtering, `r fmt_n(n_input)` candidate reads were retained. VSEARCH recovered `r fmt_n(n_vsearch)` matches and BLAST recovered a further `r fmt_n(n_blast)` matches at the primary thresholds. Overall, `r fmt_n(n_fish)` reads (`r fmt_pct(100*n_fish/n_input)` of all candidate reads) were assigned to Actinopteri. Fish matches were detected in `r n_bio_fish` of the `r n_bio` biological samples.
+
+```{r}
+#| label: tbl-mifish-recovery
+#| tbl-cap: "Read recovery from primer-trimmed candidate MiFish sequences. The denominator includes both controls."
+tibble(
+  Step = c("Candidate reads", "VSEARCH matches", "Additional BLAST matches",
+           "Combined matches", "Fish-assigned reads", "Unmatched at primary thresholds"),
+  Reads = c(n_input, n_vsearch, n_blast, nrow(combined_tax), n_fish, n_unmatched)
+) %>%
+  mutate(`% of candidate reads` = round(100 * Reads / n_input, 2)) %>%
+  knitr::kable()
+```
+
+```{r}
+#| label: fig-mifish-sample-recovery
+#| fig-cap: "Candidate read counts and recovered fish assignments per sample. Controls and the sample with no candidate reads are retained."
+#| fig-width: 10
+#| fig-height: 4.5
+sample_qc %>%
+  transmute(Sample = factor(Sample, levels = sample_levels),
+            `Fish-assigned reads` = Fish_reads,
+            `Other candidate reads` = Input_reads - Fish_reads) %>%
+  pivot_longer(-Sample, names_to = "Category", values_to = "Reads") %>%
+  mutate(Category = factor(Category, levels = c("Other candidate reads", "Fish-assigned reads"))) %>%
+  ggplot(aes(Sample, Reads, fill = Category)) +
+  geom_col() +
+  scale_fill_manual(values = c("Fish-assigned reads" = origin_colours[["Fish"]],
+                               "Other candidate reads" = origin_colours[["Unmatched"]])) +
+  scale_x_discrete(labels = sample_labels, drop = FALSE) +
+  labs(x = NULL, y = "Reads", fill = NULL) +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5),
+        legend.position = "top")
+```
+
+# Target and non-target amplification
+
+```{r}
+#| label: tbl-mifish-origin
+#| tbl-cap: "Origin of the candidate reads at the primary classification thresholds. Chloroplasts are separated from other bacterial assignments."
+origin_summary <- combined_tax %>%
+  count(Origin, name = "Reads") %>%
+  bind_rows(tibble(Origin = "Unmatched", Reads = n_unmatched)) %>%
+  mutate(Origin = factor(Origin, levels = origin_levels)) %>%
+  arrange(Origin) %>%
+  mutate(`% of candidate reads` = round(100 * Reads / n_input, 2))
+origin_summary %>% knitr::kable()
+```
+
+```{r}
+#| label: fig-mifish-origin
+#| fig-cap: "Composition of the reads classified by each alignment method, and of the unmatched reads. Counts are sequencing reads, not organismal abundances."
+#| fig-width: 8
+#| fig-height: 3.6
+combined_tax %>%
+  count(Method, Origin, name = "Reads") %>%
+  bind_rows(tibble(Method = "Unmatched", Origin = "Unmatched", Reads = n_unmatched)) %>%
+  mutate(Method = factor(Method, levels = c(method_levels, "Unmatched")),
+         Origin = factor(Origin, levels = origin_levels)) %>%
+  ggplot(aes(Method, Reads, fill = Origin)) +
+  geom_col(width = 0.65) +
+  coord_flip() +
+  scale_fill_manual(values = origin_colours, drop = FALSE) +
+  labs(x = NULL, y = "Reads", fill = NULL) +
+  theme_bw() + theme(legend.position = "bottom")
+```
+
+The relaxed BLAST screen of the VSEARCH-unmatched reads provides additional information on the origin of non-target sequences. These assignments are exploratory, particularly at lower taxonomic ranks, and overlap with the primary BLAST assignments.
+
+```{r}
+#| label: tbl-mifish-exploratory
+#| tbl-cap: "Exploratory BLAST matches at ≥85% identity and ≥80% query coverage; not additional to the primary dataset."
+blast_tax_exploratory %>%
+  count(Origin, name = "Reads", sort = TRUE) %>%
+  mutate(`% of exploratory matches` = round(100 * Reads / sum(Reads), 2)) %>%
+  knitr::kable()
+```
+
+Chloroplasts are represented within Cyanobacteria in the reference taxonomy and are distinguished here using the `Chloroplast` order label. Their recovery highlights that selecting reads in the expected fish amplicon length range does not remove all non-target sequences. Whether these were complete short PCR products or fragments of longer products remains to be established.
+
+# Fish taxonomic diversity
+
+The following analyses retain only reads assigned to Actinopteri at the primary thresholds. Richness refers to the number of assigned taxa, not ASVs or OTUs, as no consensus sequences were generated for this short-read dataset. Species-level assignments remain provisional.
+
+```{r}
+#| label: tbl-mifish-richness
+#| tbl-cap: "Taxonomic richness and assignment resolution among fish-assigned reads. Missing or unresolved ranks are excluded from richness."
+ranks <- c("Domain", "Phylum", "Class", "Order", "Family", "Genus", "Species")
+is_resolved <- function(x) !is.na(x) & nzchar(x) &
+  !str_detect(str_to_lower(x), "^(unclassified|uncultured|unknown|unidentified)([ _]|$)")
+map_dfr(ranks, function(rank) {
+  x <- fish_tax[[rank]]
+  valid <- is_resolved(x)
+  tibble(Rank = rank, `Assigned reads` = sum(valid),
+         `Unique taxa` = n_distinct(x[valid]),
+         `Assigned (%)` = round(100 * sum(valid) / n_fish, 1))
+}) %>% knitr::kable()
+```
+
+## Species detections and alignment support
+
+```{r}
+#| label: tbl-mifish-species
+#| tbl-cap: "Putative fish species and their read-level alignment support. Species-unresolved reads are excluded from this table."
+species_summary <- fish_tax %>%
+  filter(is_resolved(Species)) %>%
+  group_by(Family, Genus, Species) %>%
+  summarise(VSEARCH = sum(Method == "VSEARCH"),
+            BLAST = sum(Method == "BLAST"),
+            Total = n(), Samples = n_distinct(Sample),
+            `Minimum identity (%)` = min(Identity),
+            `Mean identity (%)` = round(mean(Identity), 2),
+            `100% identity reads` = sum(Identity == 100),
+            .groups = "drop") %>%
+  arrange(desc(Total))
+species_summary %>% knitr::kable()
+```
+
+```{r}
+#| label: fig-mifish-species-occurrence
+#| fig-cap: "Distribution of putative species detections across biological samples and controls. Point area represents the number of assigned reads; an empty cell is not evidence of species absence."
+#| fig-width: 10
+#| fig-height: 5.5
+fish_tax %>%
+  filter(is_resolved(Species)) %>%
+  count(Sample, Species, name = "Reads") %>%
+  mutate(Sample = factor(Sample, levels = sample_levels),
+         Species = factor(Species, levels = rev(species_summary$Species))) %>%
+  ggplot(aes(Sample, Species)) +
+  geom_point(aes(size = Reads), colour = origin_colours[["Fish"]], alpha = 0.8) +
+  scale_size_area(max_size = 9) +
+  scale_x_discrete(labels = sample_labels, drop = FALSE) +
+  labs(x = NULL, y = NULL, size = "Reads") +
+  theme_bw() +
+  theme(axis.text.x = element_text(angle = 90, hjust = 1, vjust = 0.5),
+        axis.text.y = element_text(face = "italic"))
+```
+
+The observed species should be evaluated against the expected regional fauna. In particular, the assignment to *Clupea pallasii* (Pacific herring) requires scrutiny given the sampling location, and the BLAST-only detection of *Callionymus lyra* requires independent support. An exact match to a reference is not proof of species specificity when different species share the same short marker sequence.
+
+# Controls and assignment confidence
+
+## Negative controls
+
+```{r}
+#| label: tbl-mifish-controls
+#| tbl-cap: "Candidate reads and primary taxonomic assignments in controls."
+sample_qc %>%
+  filter(SampleType == "Control") %>%
+  select(Sample, Input_reads, VSEARCH_reads, BLAST_reads,
+         Fish_reads, Chloroplast_reads, Bacterial_reads, Unassigned_reads) %>%
+  knitr::kable()
+```
+
+No match at the selected thresholds does not establish absence of DNA or contamination: a control may contain sequences missing from the reference database or reads that fail alignment criteria. The origin of the filter control reads remains unresolved by the Mitohelper searches.
+
+## Sensitivity to near-best reference hits
+
+Individual Nanopore reads may contain residual sequencing errors. To investigate the sensitivity of the primary species assignments to closely competing references, the optional alignment file is used to repeat the LCA with a one-percentage-point identity tolerance for VSEARCH and a two-bit-score tolerance for BLAST. These are exploratory choices, not calibrated species assignment thresholds. Only hits already present in the saved results are considered; the original search thresholds and BLAST reporting limit may exclude additional competing references.
+
+```{r}
+#| label: mifish-near-best
+get_lca <- function(taxonomies) {
+  if (anyNA(taxonomies)) return(NA_character_)
+  lineages <- strsplit(unique(taxonomies), ";", fixed = TRUE)
+  shared <- character()
+  for (i in seq_len(min(lengths(lineages)))) {
+    rank <- trimws(vapply(lineages, `[`, character(1), i))
+    if (length(unique(rank)) != 1L || anyNA(rank) ||
+        any(rank == "") || any(grepl("^[a-z]__$", rank))) break
+    shared <- c(shared, rank[1])
+  }
+  if (!length(shared)) NA_character_ else paste(shared, collapse = ";")
+}
+
+if (has_alignments) {
+  vsearch_near <- alignments$vsearch_hits %>%
+    group_by(Query) %>%
+    filter(Identity >= max(Identity) - 1) %>%
+    summarise(Near_taxonomy = get_lca(Taxon), .groups = "drop")
+
+  blast_near <- alignments$blast_hits %>%
+    filter(Identity >= 95, QueryCov >= 95) %>%
+    group_by(Query) %>%
+    filter(Bitscore >= max(Bitscore) - 2) %>%
+    summarise(Near_taxonomy = get_lca(Taxon), .groups = "drop")
+
+  near_tax <- bind_rows(vsearch_near, blast_near) %>%
+    separate(Near_taxonomy, into = paste0("Near_", ranks),
+             sep = ";", fill = "right", extra = "drop") %>%
+    mutate(across(starts_with("Near_"), ~ str_remove(.x, "^[a-z]__")))
+  stopifnot(!anyDuplicated(near_tax$Query),
+            all(fish_tax$Query %in% near_tax$Query))
+
+  confidence <- fish_tax %>%
+    left_join(near_tax, by = "Query") %>%
+    mutate(Species_stable = is_resolved(Species) & is_resolved(Near_Species) &
+             coalesce(Species == Near_Species, FALSE))
+}
+```
+
+```{r}
+#| label: tbl-mifish-near-best
+#| tbl-cap: "Number of fish reads retaining the original putative species assignment when near-best hits are included."
+if (has_alignments) {
+  confidence %>%
+    filter(is_resolved(Species)) %>%
+    group_by(Species) %>%
+    summarise(`Primary reads` = n(), `Stable reads` = sum(Species_stable),
+              `Stable (%)` = round(100 * mean(Species_stable), 1),
+              .groups = "drop") %>%
+    arrange(desc(`Primary reads`)) %>%
+    knitr::kable()
+} else {
+  cat("Optional alignment file not available; near-best-hit sensitivity analysis was skipped.")
+}
+```
+
+# Interpretation and limitations
+
+Despite extensive non-specific amplification, the combined read-level workflow recovered a small fish 12S signal. The recovery of chloroplast and other bacterial sequences among the short candidate reads demonstrates the limitations of primer and length filtering alone. The long-amplicon bacterial OTUs remain a separate dataset and should not be pooled with individual short-read classifications.
+
+The low number of fish-assigned reads, uneven sampling depth and uncertain amplification specificity limit ecological interpretation. Results are most useful as exploratory fish detections, rather than estimates of relative abundance, comprehensive biodiversity or evidence of absence. Species assignments require consideration of competing reference hits, regional occurrence and independent support. A separate comparison with the Illumina MiFish data can subsequently assess agreement in detections without treating read-level classifications as ASVs or OTUs.

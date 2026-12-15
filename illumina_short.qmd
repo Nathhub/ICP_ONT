@@ -204,38 +204,7 @@ qc_steps <- qc_tracking %>%
     )
   )
 
-# 3. Figure: DADA2 read retention ----------------------------------------
-
-p_retention <- ggplot(
-  qc_steps,
-  aes(x = step, y = median_reads, group = 1)
-) +
-  geom_line(colour = "#0072B2", linewidth = 0.8) +
-  geom_point(colour = "#0072B2", size = 2.5) +
-  facet_wrap(~ marker, scales = "free_y") +
-  scale_x_discrete(labels = c(
-    dada2_input = "Input",
-    filtered = "Filtered",
-    dada_f = "Denoised F",
-    merged = "Merged",
-    nonchim = "Nonchim"
-  )) +
-  scale_y_continuous(labels = scales::label_comma()) +
-  labs(
-    x = NULL,
-    y = "Median reads per sample",
-    title = "DADA2 read retention across markers",
-    subtitle = "Biological samples only"
-  ) +
-  theme_bw(base_size = 11) +
-  theme(
-    panel.grid.minor = element_blank(),
-    axis.text.x = element_text(angle = 40, hjust = 1)
-  )
-
-print(p_retention)
-
-# 4. Figure: Final sequencing depth per sample ----------------------------
+# 3. Figure: Final sequencing depth per sample ----------------------------
 
 p_depth <- qc_samples %>%
   mutate(
@@ -328,79 +297,7 @@ p_retention_combined
 
 ```
 
-
-## Quality control by marker {.tabset}
-
-::: {.panel-tabset}
-
-### 16S
-
-```{r}
-#| echo: false
-#| fig-width: 9
-#| fig-height: 4
-
-p_retention %+% subset(qc_steps, marker == "16S") +
-  facet_null()
-```
-
-### 18S
-
-```{r}
-#| echo: false
-#| fig-width: 9
-#| fig-height: 4
-
-p_retention %+% subset(qc_steps, marker == "18S") +
-  facet_null()
-```
-
-### COI
-
-```{r}
-#| echo: false
-#| fig-width: 9
-#| fig-height: 4
-
-p_retention %+% subset(qc_steps, marker == "COI") +
-  facet_null()
-```
-
-### MiFish
-
-```{r}
-#| echo: false
-#| fig-width: 9
-#| fig-height: 4
-
-p_retention %+% subset(qc_steps, marker == "MiFish") +
-  facet_null()
-```
-
-### ITS
-
-```{r}
-#| echo: false
-#| fig-width: 9
-#| fig-height: 4
-
-p_retention %+% subset(qc_steps, marker == "ITS") +
-  facet_null()
-```
-
-### rbcL
-
-```{r}
-#| echo: false
-#| fig-width: 9
-#| fig-height: 4
-
-p_retention %+% subset(qc_steps, marker == "rbcL") +
-  facet_null()
-```
-
-:::
-
+## Rarefaction curves
 
 ```{r}
 #| label: fig-rarefaction-combined
@@ -523,106 +420,28 @@ p_rarefaction_combined <- ggplot(
 p_rarefaction_combined
 ```
 
-```{r rarefaction}
-plot_rarefaction <- function(m) {
-
-  rarefaction %>%
-    filter(marker == m) %>%
-    ggplot(aes(
-      x = depth,
-      y = richness,
-      group = sample
-    )) +
-    geom_line(
-      colour = "#0072B2",
-      alpha = 0.45,
-      linewidth = 0.6
-    ) +
-    scale_x_continuous(labels = scales::label_comma()) +
-    labs(
-      x = "Sequencing depth (reads)",
-      y = "Expected ASV richness",
-      title = paste0(m, " rarefaction curves"),
-      subtitle = "Individual biological samples"
-    ) +
-    theme_bw(base_size = 12) +
-    theme(
-      panel.grid.minor = element_blank()
-    )
-}
-```
-
-::: {.panel-tabset}
-
-## 16S
-
-```{r}
-#| echo: false
-#| fig-width: 9
-#| fig-height: 5
-plot_rarefaction("16S")
-```
-
-## 18S
-
-```{r}
-#| echo: false
-#| fig-width: 9
-#| fig-height: 5
-plot_rarefaction("18S")
-```
-
-## COI
-
-```{r}
-#| echo: false
-#| fig-width: 9
-#| fig-height: 5
-plot_rarefaction("COI")
-```
-
-## MiFish
-
-```{r}
-#| echo: false
-#| fig-width: 9
-#| fig-height: 5
-plot_rarefaction("MiFish")
-```
-
-
-## ITS
-
-```{r}
-#| echo: false
-#| fig-width: 9
-#| fig-height: 5
-plot_rarefaction("ITS")
-```
-
-## rbcL
-
-```{r}
-#| echo: false
-#| fig-width: 9
-#| fig-height: 5
-plot_rarefaction("rbcL")
-```
-
-:::
-
-
 ::: {.callout-note}
-## Additional analysis: COI taxonomic assignment
+## Additional analyses: Marker-specific taxonomic assignment
 
-A detailed comparison of COI taxonomic assignments using eKOI, MZG and MIDORI2-VSEARCH, including taxonomic coverage, database agreement and final taxonomy integration, is available in the [**supplementary COI taxonomy report**](illumina_coi_taxonomy.qmd).
+Detailed investigations of taxonomic assignment strategies, reference database coverage, database agreement and taxonomy integration are available in the following supplementary reports:
+
+- [**COI taxonomy report**](illumina_coi_taxonomy.qmd): Comparison of taxonomic assignments using eKOI, MZG and MIDORI2-VSEARCH.
+- [**ITS taxonomy report**](illumina_its_taxonomy.qmd): Evaluation of alternative taxonomic assignment strategies using UNITE and Eukaryome reference databases.
+
+These analyses aim to improve taxonomic resolution and classification coverage for downstream biodiversity analyses.
 :::
-
 
 # 📦 Building the phyloseq objects
 
 ```{r making_ps_objects}
 library(phyloseq)
+
+# Identify missing or unassigned taxonomy
+is_unassigned <- function(x) {
+  is.na(x) |
+    tolower(trimws(as.character(x))) %in%
+    c("", "na", "unclassified", "unassigned", "unknown")
+}
 
 markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL") # COI taxa is now from eKOI, MZG and MIDORI2  
 
@@ -633,15 +452,20 @@ for (m in markers) {
 
   # Check that taxonomy and ASV sequences match
   stopifnot(setequal(colnames(seqtab), rownames(taxa)))
-
+  
   # Align taxonomy to the ASV table
   taxa <- taxa[colnames(seqtab), , drop = FALSE]
-
+  
+  # Standardise missing taxonomic assignments
+  taxa <- as.matrix(taxa)
+  taxa[] <- trimws(taxa)
+  taxa[is_unassigned(taxa)] <- NA_character_
+  
   # Assign simple ASV identifiers
   asv_ids <- paste0("ASV", seq_len(ncol(seqtab)))
-
+  
   sequences <- colnames(seqtab)
-
+  
   colnames(seqtab) <- asv_ids
   rownames(taxa) <- asv_ids
 
@@ -683,6 +507,44 @@ colnames(tax_table(ps_rbcL)) <- c(
   "Genus", "Species"
 )
 
+# Reconstruct missing phylum assignments for diatoms
+diatom_classes <- c(
+  "Bacillariophyceae",
+  "Biddulphiophyceae",
+  "Coscinodiscophyceae",
+  "Fragilariophyceae",
+  "Leptocylindrophyceae",
+  "Melosirophyceae",
+  "Plagiogrammaphyceae",
+  "Striatellaphyceae",
+  "Thalassiosirophyceae"
+)
+
+diatom_families <- c(
+  "Lauderiaceae",
+  "Heliopeltaceae",
+  "Skeletonemataceae",
+  "Asterolampraceae",
+  "Triceratiaceae",
+  "Stephanodiscaceae",
+  "Entomoneidaceae"
+)
+
+tax <- as(tax_table(ps_rbcL), "matrix")
+
+# Identify missing phylum assignments
+missing_phylum <- is.na(tax[, "Phylum"])
+
+# Identify diatoms based on class or family assignments
+is_diatom <- trimws(tax[, "Class"]) %in% diatom_classes |
+  trimws(tax[, "Family"]) %in% diatom_families
+
+# Reconstruct phylum where supported by lower taxonomic ranks
+tax[missing_phylum & is_diatom, "Phylum"] <- "Bacillariophyta"
+
+# Update phyloseq object
+tax_table(ps_rbcL) <- tax_table(tax)
+
 # Harmonise PR2 taxonomy with other reference databases
 colnames(tax_table(ps_18S))[
   rank_names(ps_18S) == "Division"
@@ -697,15 +559,12 @@ for (m in markers) {
 
   ps <- get(paste0("ps_", m))
 
-  # Check that all required taxonomic ranks are present
   stopifnot(all(ranks_to_keep %in% rank_names(ps)))
 
-  # Retain only the selected taxonomic ranks
   tax_table(ps) <- tax_table(
     as(tax_table(ps), "matrix")[, ranks_to_keep, drop = FALSE]
   )
 
-  # Update the phyloseq object
   assign(paste0("ps_", m), ps)
 }
 ```
@@ -722,11 +581,7 @@ unclassified_summary <- purrr::map_dfr(markers, function(m) {
   tax_df %>%
     summarise(across(
       everything(),
-      ~ sum(
-        is.na(.) |
-        trimws(as.character(.)) == "" |
-        tolower(trimws(as.character(.))) == "unclassified"
-      )
+      ~ sum(is.na(.))
     )) %>%
     pivot_longer(
       everything(),
@@ -846,13 +701,7 @@ assigned_summary <- purrr::map_dfr(markers, function(m) {
   
   tibble(
     Rank = colnames(tax_df),
-    n_assigned_ASVs = sapply(tax_df, function(x) {
-      sum(
-        !is.na(x) &
-        trimws(as.character(x)) != "" &
-        !tolower(trimws(as.character(x))) %in% c("na", "unclassified")
-      )
-    }),
+    n_assigned_ASVs = colSums(!is.na(tax_df)),
     Marker = m,
     total_ASVs = ntaxa(ps)
   )

@@ -1,0 +1,564 @@
+---
+title: "Illumina ITS taxonomic assignment"
+format:
+  html:
+    toc: true
+    code-fold: true
+    code-summary: "Show code"
+execute:
+  cache: false
+  freeze: false
+  message: false
+params:
+  input_dir: "data/ITS"
+  control_samples: [34_ITS_Extract-ctrl, 35_ITS_NTC]
+  output_file: "ITS_final_taxa.rds"
+---
+
+## Background
+
+The ITS2 DADA2 workflow was revised by reducing the minimum paired-end overlap from 90 to 12 bp, while retaining the same 270 bp truncation length. Across biological samples, this increased the number of observed ASVs from 5,359 to 8,612 and retained approximately 541,000 additional reads. The revised dataset contains 8,782 ASVs including controls.
+
+Taxonomic assignment was initially performed with UNITE and subsequently with EUKARYOME. The dominant ASV (ASV1; 294 bp; 64.8% of environmental reads) remained unresolved with the expanded UNITE database, despite strong BLAST support for Helotiales. Perfect NCBI matches to multiple genera prevented confident genus-level identification.
+
+An alignment-based approach was therefore evaluated using VSEARCH and EUKARYOME v2.1. Initial searches produced implausibly frequent perfect matches, including organellar references. The General FASTA database was filtered to remove special `k___` categories, references outside 100–2,000 bp and sequences containing non-ACGT bases. This retained 1,780,916 of 1,877,003 references (94.88%). Filtering removed the suspicious full-length matches for ASV1, although the individual causes of the artefact were not isolated and the filters affected some lineages disproportionately. The cleaned database was searched with VSEARCH (`--id 0.80`, `--query_cov 0.85`, `--strand both`, `--iddef 2`, `--maxaccepts 500`, `--maxrejects 1000`, `--maxhits 500`).
+
+Initial taxonomic assignment using DADA2 and the full EUKARYOME v2.1 ITS reference database failed to produce meaningful classifications, with only one of 8,782 ASVs assigned at a minimum bootstrap confidence of 80%. This behaviour is consistent with a recently identified integer overflow bug in `assignTaxonomy()` affecting reference databases containing more than 65,535 unique taxonomic lineages ([nf-core advisory, December 2026](https://nf-co.re/advisories/ampliseq-dada2-large-reference-databases)). To circumvent this issue, reference taxonomy was truncated to genus level, reducing the number of unique lineages to 32,151. This substantially improved classification success, with 72.2% and 25.1% of ASVs assigned at kingdom and genus levels, respectively. Only the genus-level EUKARYOME Bayesian classification was retained for subsequent analyses.
+
+### Taxonomic classification strategies
+
+| Method | Reference database | Classification approach |
+|:---|:---|:---|
+| DADA2 | UNITE v10.2 (all eukaryotes) | Bayesian classification |
+| DADA2 | EUKARYOME v2.1 (genus-level) | Alternative Bayesian classification |
+| VSEARCH + LCA | EUKARYOME v2.1 (quality-filtered) | Alignment-based classification |
+
+## Load and validate data
+
+```{r}
+#| label: its-setup
+#| warning: false
+
+library(tidyverse)
+
+input <- function(f) file.path(params$input_dir, f)
+ranks <- c("Kingdom", "Phylum", "Class", "Order", "Family", "Genus", "Species")
+seqtab <- readRDS(input("seqtab_nochim.rds"))
+seqs <- colnames(seqtab)
+mapping <- readRDS(input("ITS_ASV_mapping.rds"))
+stopifnot(!anyDuplicated(seqs), !anyDuplicated(mapping$ASV),
+          identical(as.character(mapping$Sequence), seqs))
+ids <- as.character(mapping$ASV)
+
+# Use exact sample names to exclude controls; do not guess from names.
+controls <- unlist(params$control_samples, use.names = FALSE)
+stopifnot(all(controls %in% rownames(seqtab)))
+keep <- !rownames(seqtab) %in% controls
+reads <- setNames(colSums(seqtab[keep, , drop = FALSE]), ids)
+stopifnot(sum(reads) > 0)
+if (!length(controls)) {
+  cat("Abundance summaries include all samples (including controls). Set control_samples in YAML to obtain environmental-only summaries.\n")
+  print(rownames(seqtab))
+} else {
+  cat("Abundance summaries exclude:", paste(controls, collapse = ", "), "\n")
+}
+
+# Standardise labels, preserving provisional lineages. Species are stored as epithets.
+clean_tax <- function(x) {
+  x <- trimws(as.character(x))
+  x <- sub("^[kpcofgs]__", "", x)
+  x[is.na(x) | grepl("^(|na|unclassified|unknown|uncultured)$|incertae[._ ]sedis", x, ignore.case = TRUE)] <- NA_character_
+  x
+}
+normalise <- function(x) {
+  x <- as.matrix(x)
+  stopifnot(setequal(rownames(x), seqs), all(colnames(x) %in% ranks), !anyDuplicated(rownames(x)))
+  out <- matrix(NA_character_, length(ids), length(ranks), dimnames = list(ids, ranks))
+  out[, colnames(x)] <- matrix(clean_tax(x[seqs, , drop = FALSE]), nrow = length(ids))
+  # Remove a redundant genus prefix from species labels, if present.
+  out[, "Species"] <- species_epithet(out[, "Species"], out[, "Genus"])
+  out
+}
+species_epithet <- function(s, g) {
+  ok <- which(!is.na(s) & !is.na(g))
+  for (i in ok) {
+    for (prefix in c(paste0(g[i], "_"), paste0(g[i], " "))) {
+      if (startsWith(s[i], prefix)) s[i] <- substring(s[i], nchar(prefix) + 1L)
+    }
+  }
+  s
+}
+unite <- normalise(readRDS(input("taxa.rds")))
+euk_res <- readRDS(input("ITS_res_EUKARYOME.rds"))
+euk <- normalise(euk_res$tax)
+# Genus-only benchmark is optional if the rerun was not included in the archive.
+genus_path <- input("ITS_res_EUKARYOME_toGenus.rds")
+euk_genus <- if (file.exists(genus_path)) normalise(readRDS(genus_path)$tax) else NULL
+if (is.null(euk_genus)) cat("Genus-only benchmark not available; omitted.\n")
+
+hits <- read_tsv(input("EUKARYOME_clean_vsearch_hits_80.tsv"),
+  col_names = c("ASV", "Target", "Identity", "Coverage", "Target_coverage", "Alignment_length"),
+  show_col_types = FALSE) %>%
+  extract(Target, into = "Lineage", regex = "^[^;]+;(.*)$", remove = FALSE) %>%
+  separate(Lineage, into = ranks, sep = ";", fill = "right", extra = "drop") %>%
+  mutate(across(all_of(ranks), clean_tax), Species = species_epithet(Species, Genus))
+stopifnot(all(hits$ASV %in% ids), all(is.finite(hits$Identity)), all(is.finite(hits$Coverage)))
+```
+
+## Alignment quality and LCA
+
+Reference hits were filtered using minimum sequence identity and query coverage thresholds of 80% and 90%, respectively. To avoid prioritising shorter, high-identity alignments over more informative full-length alignments, hits were ranked using a combined score calculated as sequence identity multiplied by query coverage and divided by 100. All hits within 0.5 percentage points of the highest score were retained for strict lowest common ancestor (LCA) classification.
+
+Taxonomic assignments were restricted to the deepest rank shared by all retained reference hits and supported by rank-specific minimum sequence identity thresholds. Species-level assignments additionally required at least 95% query coverage. The sensitivity of taxonomic classification to minimum query coverage was assessed using thresholds of 85%, 90% and 95%.
+
+### Alignment quality
+
+```{r}
+#| label: its-alignment-quality
+#| fig-width: 7
+#| fig-height: 4.5
+
+matching <- expand_grid(
+  Identity = c(80, 85, 90, 95, 97, 99, 100),
+  Coverage = c(85, 90, 95)
+) %>%
+  mutate(
+    ASVs = map2_int(
+      Identity, Coverage,
+      ~ n_distinct(
+        hits$ASV[
+          hits$Identity >= .x &
+          hits$Coverage >= .y
+        ]
+      )
+    ),
+    Percent = 100 * ASVs / length(ids)
+  )
+
+matching %>%
+  ggplot(aes(factor(Coverage), factor(Identity), fill = Percent)) +
+  geom_tile(colour = "white") +
+  geom_text(aes(label = sprintf("%.1f%%", Percent)), size = 3.5) +
+  scale_fill_viridis_c(limits = c(0, 100)) +
+  labs(
+    x = "Minimum query coverage (%)",
+    y = "Minimum sequence identity (%)",
+    fill = "Matched ASVs (%)"
+  ) +
+  theme_bw() +
+  theme(panel.grid = element_blank())
+```
+
+Reference matching success was more sensitive to query coverage than to sequence identity. At 97% identity, increasing the minimum query coverage from 85% to 90% reduced the proportion of matched ASVs from 79.0% to 60.1%, with a further decrease to 14.3% at 95% coverage. This suggests that many ASVs share high sequence similarity with reference sequences over only part of their length. Consequently, a minimum query coverage of 90% was provisionally selected as a compromise between alignment completeness and ASV recovery for subsequent LCA classification.
+
+### LCA classification
+
+```{r}
+#| label: its-lca
+
+# Provisional rank-specific identity thresholds
+min_identity <- setNames(
+  c(80, 85, 90, 90, 95, 97, 99),
+  ranks
+)
+
+make_lca <- function(cov = 90, window = 0.5, min_id = 80) {
+
+  # Select near-best alignments using identity and coverage
+  selected <- hits %>%
+    filter(
+      Identity >= min_id,
+      Coverage >= cov
+    ) %>%
+    mutate(Score = Identity * Coverage / 100) %>%
+    group_by(ASV) %>%
+    filter(Score >= max(Score) - window - 1e-8) %>%
+    ungroup()
+
+  # Group selected references by ASV
+  groups <- split(selected, selected$ASV)
+
+  # Initialise taxonomy matrix, retaining all ASVs
+  mat <- matrix(
+    NA_character_,
+    nrow = length(ids),
+    ncol = length(ranks),
+    dimnames = list(ids, ranks)
+  )
+
+  # Strict hierarchical LCA
+  for (id in names(groups)) {
+
+    h <- groups[[id]]
+
+    for (r in ranks) {
+
+      u <- unique(h[[r]])
+
+      # Stop when taxonomy is missing, conflicting,
+      # or insufficiently supported by alignment quality
+      if (
+        length(u) != 1L ||
+        is.na(u[1]) ||
+        min(h$Identity) < min_identity[r] ||
+        (r == "Species" && min(h$Coverage) < 95)
+      ) break
+
+      mat[id, r] <- u[1]
+    }
+  }
+
+  list(
+    tax = mat,
+    selected = selected
+  )
+}
+
+# Compare minimum query coverage thresholds
+lca85 <- make_lca(cov = 85)
+lca90 <- make_lca(cov = 90)
+lca95 <- make_lca(cov = 95)
+```
+
+## Comparison of assignment strategies
+
+```{r}
+#| label: its-comparison
+
+methods <- list(
+  "DADA2 + UNITE" = unite,
+  "DADA2 + EUKARYOME" = euk_genus,
+  "VSEARCH + LCA" = lca90$tax
+)
+
+summarise_tax <- function(mat) {
+
+  stopifnot(setequal(rownames(mat), names(reads)))
+
+  abundance <- reads[rownames(mat)]
+  observed <- abundance > 0
+  assigned <- !is.na(mat)
+
+  tibble(
+    Rank = colnames(mat),
+    Assigned_ASVs = colSums(
+      assigned[observed, , drop = FALSE]
+    ),
+    Assigned_Reads = colSums(assigned * abundance),
+    ASV_pct = 100 * Assigned_ASVs / sum(observed),
+    Read_pct = 100 * Assigned_Reads / sum(abundance)
+  )
+}
+
+comparison <- imap_dfr(
+  methods,
+  ~ mutate(summarise_tax(.x), Method = .y)
+)
+
+comparison %>%
+  select(
+    Method, Rank, Assigned_ASVs,
+    Assigned_Reads, ASV_pct, Read_pct
+  ) %>%
+  knitr::kable(
+    digits = 1,
+    format.args = list(big.mark = ",")
+  )
+```
+
+VSEARCH + LCA achieved the highest proportion of taxonomically assigned ASVs from kingdom to genus level, assigning 60.5% and 37.6% of ASVs at order and genus levels, respectively, compared with 33.6% and 25.0% for DADA2 + EUKARYOME and 27.3% and 17.0% for DADA2 + UNITE. However, DADA2 + EUKARYOME achieved substantially higher read-weighted assignment at family and genus levels. This difference was largely driven by the dominant ASV, which was assigned to *Cadophora* by the Bayesian classifier but conservatively restricted to Helotiales by LCA owing to conflicting reference annotations. These results highlight the trade-off between taxonomic resolution and assignment reliability and demonstrate the complementary value of Bayesian and alignment-based classification approaches.
+
+```{r}
+#| label: its-comparison-plot
+#| fig-width: 9
+#| fig-height: 4.5
+
+comparison %>%
+  pivot_longer(
+    c(ASV_pct, Read_pct),
+    names_to = "Metric",
+    values_to = "Percent"
+  ) %>%
+  mutate(
+    Rank = factor(Rank, levels = ranks),
+    Metric = recode(
+      Metric,
+      ASV_pct = "ASV-based",
+      Read_pct = "Read-weighted"
+    )
+  ) %>%
+  ggplot(aes(Rank, Percent, colour = Method, group = Method)) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2.5) +
+  facet_wrap(~ Metric) +
+  scale_y_continuous(
+    limits = c(0, 100),
+    breaks = seq(0, 100, 20)
+  ) +
+  labs(x = NULL, y = "Assigned (%)", colour = NULL) +
+  theme_bw() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    legend.position = "bottom",
+    panel.grid.minor = element_blank()
+  )
+```
+
+VSEARCH + LCA achieved the highest ASV-based assignment success from kingdom to genus level, assigning 37.6% of ASVs to genus compared with 25.0% for DADA2 + EUKARYOME and 17.0% for DADA2 + UNITE. However, read-weighted assignment success differed substantially between methods, particularly at family and genus levels. This discrepancy was largely driven by the dominant ASV (64.8% of environmental reads), which DADA2 + EUKARYOME assigned to Cadophora, whereas LCA conservatively restricted its assignment to Helotiales owing to conflicting reference annotations. These results highlight the complementary strengths of Bayesian and alignment-based approaches and demonstrate that greater taxonomic resolution does not necessarily imply greater assignment reliability. Species-level comparisons should be interpreted with caution, as the EUKARYOME Bayesian classification was restricted to genus level.
+
+## Provisional integrated taxonomy
+
+Taxonomic assignments were integrated across the three classification strategies to maximise taxonomic resolution while maintaining assignment reliability. VSEARCH + LCA using the quality-filtered EUKARYOME reference database was selected as the primary approach because of its broader ASV-level taxonomic coverage and conservative treatment of conflicting reference matches. Bayesian classifications obtained using UNITE and genus-level EUKARYOME were used as complementary evidence, particularly for ASVs with insufficient alignment support or unresolved taxonomy.
+
+Additional taxonomic resolution was considered where supported by consistent evidence, while conflicting assignments were evaluated conservatively, accounting for potential differences in taxonomic nomenclature between databases. Missing assignments were distinguished from genuine taxonomic disagreements. Assignment provenance was retained to ensure transparency and reproducibility of the integrated taxonomy.
+
+```{r}
+#| label: its-final-taxonomy
+
+# Align all taxonomy matrices using ASV identifiers
+primary <- lca90$tax[ids, ranks, drop = FALSE]
+bayes_unite <- unite[ids, ranks, drop = FALSE]
+bayes_euk <- euk_genus[ids, ranks, drop = FALSE]
+
+# Group selected VSEARCH hits by ASV
+hit_groups <- split(
+  lca90$selected,
+  lca90$selected$ASV
+)
+
+# Initialise final taxonomy and assignment provenance
+final <- matrix(
+  NA_character_,
+  nrow = length(ids),
+  ncol = length(ranks),
+  dimnames = list(ids, ranks)
+)
+
+rank_source <- final
+
+conflict_rank <- rep(NA_character_, length(ids))
+stop_reason <- rep(NA_character_, length(ids))
+
+# Integrate taxonomic assignments
+for (i in seq_along(ids)) {
+
+  h <- hit_groups[[ids[i]]]
+
+  for (j in seq_along(ranks)) {
+
+    r <- ranks[j]
+
+    a <- bayes_unite[i, r]
+    b <- bayes_euk[i, r]
+    v <- primary[i, r]
+
+    # 1. Retain existing VSEARCH LCA assignment
+    if (!is.na(v)) {
+
+      alternatives <- na.omit(c(a, b))
+
+      # Record disagreements without automatically
+      # discarding the alignment-based assignment
+      if (any(alternatives != v) &&
+          is.na(conflict_rank[i])) {
+        conflict_rank[i] <- r
+      }
+
+      final[i, r] <- v
+      rank_source[i, r] <- "VSEARCH LCA"
+
+      next
+    }
+
+    # 2. Check whether selected references explicitly disagree
+    ref_labels <- if (!is.null(h)) {
+      unique(na.omit(h[[r]]))
+    } else {
+      character(0)
+    }
+
+    if (length(ref_labels) > 1) {
+
+      stop_reason[i] <- "Conflicting VSEARCH references"
+
+      if (is.na(conflict_rank[i])) {
+        conflict_rank[i] <- r
+      }
+
+      break
+    }
+
+    # 3. Do not extend a lineage with unresolved disagreements
+    if (!is.na(conflict_rank[i])) {
+      stop_reason[i] <- "Previous taxonomic conflict"
+      break
+    }
+
+    # 4. Require agreement between Bayesian classifiers
+    if (is.na(a) || is.na(b)) {
+      stop_reason[i] <- "Insufficient Bayesian support"
+      break
+    }
+
+    if (a != b) {
+      conflict_rank[i] <- r
+      stop_reason[i] <- "Bayesian disagreement"
+      break
+    }
+
+    # Exclude special reference categories from nuclear
+    # ITS Bayesian fallback assignments
+    if (startsWith(a, "_")) {
+      stop_reason[i] <- "Special reference category"
+      break
+    }
+
+    # 5. Check compatibility with available VSEARCH labels
+    if (length(ref_labels) == 1 && ref_labels != a) {
+      conflict_rank[i] <- r
+      stop_reason[i] <- "Bayesian and reference disagreement"
+      break
+    }
+
+    # 6. Ensure agreement with the previously retained lineage
+    previous <- ranks[seq_len(j - 1L)]
+
+    if (length(previous) > 0) {
+
+      compatible <-
+        all(!is.na(bayes_unite[i, previous])) &&
+        all(!is.na(bayes_euk[i, previous])) &&
+        all(bayes_unite[i, previous] == final[i, previous]) &&
+        all(bayes_euk[i, previous] == final[i, previous])
+
+      if (!compatible) {
+        stop_reason[i] <- "Incompatible higher-rank taxonomy"
+        break
+      }
+    }
+
+    # 7. Retain complementary Bayesian assignment
+    final[i, r] <- a
+    rank_source[i, r] <- "Bayesian consensus"
+  }
+}
+```
+
+### Generate assignment provenance
+
+```{r}
+#| label: its-final-provenance
+
+provenance <- tibble(
+  ASV = ids,
+  Sequence = seqs,
+  Reads = unname(reads[ids]),
+
+  Method = apply(rank_source, 1, function(x) {
+    sources <- unique(na.omit(x))
+
+    if (length(sources) == 0) {
+      "Unresolved"
+    } else {
+      paste(sources, collapse = " + ")
+    }
+  }),
+
+  Deepest_rank = apply(!is.na(final), 1, function(x) {
+    if (any(x)) tail(ranks[x], 1) else NA_character_
+  }),
+
+  Conflict_rank = conflict_rank,
+  Stop_reason = stop_reason,
+  Review_required = !is.na(conflict_rank)
+)
+```
+
+```{r}
+#| label: its-final-comparison
+
+methods[["Integrated taxonomy"]] <- final
+
+comparison_final <- imap_dfr(
+  methods,
+  ~ mutate(summarise_tax(.x), Method = .y)
+)
+
+comparison_final %>%
+  select(
+    Method, Rank, Assigned_ASVs,
+    Assigned_Reads, ASV_pct, Read_pct
+  ) %>%
+  knitr::kable(
+    digits = 1,
+    format.args = list(big.mark = ",")
+  )
+```
+
+```{r}
+#| label: its-final-method-summary
+
+provenance %>%
+  group_by(Method) %>%
+  summarise(
+    ASVs = n(),
+    Environmental_ASVs = sum(Reads > 0),
+    Reads = sum(Reads),
+    Read_pct = 100 * Reads / sum(reads),
+    .groups = "drop"
+  ) %>%
+  knitr::kable(digits = 1)
+```
+
+```{r}
+#| label: its-final-conflicts
+
+provenance %>%
+  filter(Review_required) %>%
+  group_by(Conflict_rank) %>%
+  summarise(
+    ASVs = n(),
+    Reads = sum(Reads),
+    Read_pct = 100 * Reads / sum(reads),
+    .groups = "drop"
+  ) %>%
+  knitr::kable(digits = 2)
+```
+
+```{r}
+#| label: its-final-conflict-review
+
+provenance %>%
+  filter(Review_required, Reads > 0) %>%
+  arrange(desc(Reads)) %>%
+  select(
+    ASV, Reads, Method, Deepest_rank,
+    Conflict_rank, Stop_reason
+  ) %>%
+  slice_head(n = 20) %>%
+  knitr::kable()
+```
+
+```{r}
+#| label: its-final-export
+
+# Restore nucleotide sequences as row names
+final_export <- final[ids, ranks, drop = FALSE]
+rownames(final_export) <- seqs
+
+# Validate compatibility with the DADA2 sequence table
+stopifnot(
+  identical(rownames(final_export), colnames(seqtab)),
+  nrow(final_export) == ncol(seqtab),
+  identical(colnames(final_export), ranks)
+)
+
+# Save final taxonomy
+saveRDS(final_export, input("ITS_final_taxa.rds"))
+
+# Save assignment provenance
+saveRDS(provenance, input("ITS_final_taxa_provenance.rds"))
+
+# Confirm output
+cat("Final taxonomy saved:", dim(final_export), "\n")
+```

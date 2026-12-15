@@ -8,6 +8,8 @@ project:
     - illumina_vs_ont_short.qmd
     - illumina_coi_taxonomy.qmd
     - nanopore_coi_taxonomy.qmd
+    - ont_mifish_taxonomy.qmd
+    - illumina_its_taxonomy.qmd
 
 website:
   title: "ICP ONT – Tree of Life"
@@ -35,6 +37,14 @@ website:
             href: illumina_coi_taxonomy.qmd
           - text: "COI taxonomy – Nanopore"
             href: nanopore_coi_taxonomy.qmd
+          - text: "ITS taxonomy – Illumina"
+            href: illumina_its_taxonomy.qmd
+            
+      - text: "MiFish analyses"
+        menu: 
+          - text: "MiFish - ONT"
+            href: ont_mifish_taxonomy.qmd
+            
 
 format:
   html:

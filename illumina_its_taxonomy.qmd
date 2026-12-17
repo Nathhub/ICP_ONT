@@ -10,7 +10,7 @@ execute:
   freeze: false
   message: false
 params:
-  input_dir: "data/ITS"
+  input_dir: "data/ITS/illumina/"
   control_samples: [34_ITS_Extract-ctrl, 35_ITS_NTC]
   output_file: "ITS_final_taxa.rds"
 ---
@@ -553,11 +553,11 @@ stopifnot(
   identical(colnames(final_export), ranks)
 )
 
-# Save final taxonomy
-saveRDS(final_export, input("ITS_final_taxa.rds"))
-
-# Save assignment provenance
-saveRDS(provenance, input("ITS_final_taxa_provenance.rds"))
+# # Save final taxonomy
+# saveRDS(final_export, input("ITS_final_taxa.rds"))
+# 
+# # Save assignment provenance
+# saveRDS(provenance, input("ITS_final_taxa_provenance.rds"))
 
 # Confirm output
 cat("Final taxonomy saved:", dim(final_export), "\n")

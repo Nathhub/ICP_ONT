@@ -171,6 +171,10 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
     <a class="dropdown-item" href="./illumina_its_taxonomy.html">
  <span class="dropdown-text">ITS taxonomy – Illumina</span></a>
   </li>  
+        <li>
+    <a class="dropdown-item" href="./nanopore_its_taxonomy.html">
+ <span class="dropdown-text">ITS taxonomy – Nanopore</span></a>
+  </li>  
     </ul>
   </li>
   <li class="nav-item dropdown ">
@@ -181,6 +185,21 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
         <li>
     <a class="dropdown-item" href="./ont_mifish_taxonomy.html">
  <span class="dropdown-text">MiFish - ONT</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-blast--lca" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">BLAST + LCA</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-blast--lca">    
+        <li>
+    <a class="dropdown-item" href="./blast_lca_taxonomy.html">
+ <span class="dropdown-text">Methodology and MiFish testing</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./illumina_coi_blast_lca.html">
+ <span class="dropdown-text">Application to Illumina COI</span></a>
   </li>  
     </ul>
   </li>
@@ -1543,11 +1562,11 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
 <span id="cb14-9"><a href="#cb14-9" aria-hidden="true" tabindex="-1"></a>  <span class="fu">identical</span>(<span class="fu">colnames</span>(final_export), ranks)</span>
 <span id="cb14-10"><a href="#cb14-10" aria-hidden="true" tabindex="-1"></a>)</span>
 <span id="cb14-11"><a href="#cb14-11" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a><span class="co"># Save final taxonomy</span></span>
-<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a><span class="fu">saveRDS</span>(final_export, <span class="fu">input</span>(<span class="st">"ITS_final_taxa.rds"</span>))</span>
-<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a></span>
-<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a><span class="co"># Save assignment provenance</span></span>
-<span id="cb14-16"><a href="#cb14-16" aria-hidden="true" tabindex="-1"></a><span class="fu">saveRDS</span>(provenance, <span class="fu">input</span>(<span class="st">"ITS_final_taxa_provenance.rds"</span>))</span>
+<span id="cb14-12"><a href="#cb14-12" aria-hidden="true" tabindex="-1"></a><span class="co"># # Save final taxonomy</span></span>
+<span id="cb14-13"><a href="#cb14-13" aria-hidden="true" tabindex="-1"></a><span class="co"># saveRDS(final_export, input("ITS_final_taxa.rds"))</span></span>
+<span id="cb14-14"><a href="#cb14-14" aria-hidden="true" tabindex="-1"></a><span class="co"># </span></span>
+<span id="cb14-15"><a href="#cb14-15" aria-hidden="true" tabindex="-1"></a><span class="co"># # Save assignment provenance</span></span>
+<span id="cb14-16"><a href="#cb14-16" aria-hidden="true" tabindex="-1"></a><span class="co"># saveRDS(provenance, input("ITS_final_taxa_provenance.rds"))</span></span>
 <span id="cb14-17"><a href="#cb14-17" aria-hidden="true" tabindex="-1"></a></span>
 <span id="cb14-18"><a href="#cb14-18" aria-hidden="true" tabindex="-1"></a><span class="co"># Confirm output</span></span>
 <span id="cb14-19"><a href="#cb14-19" aria-hidden="true" tabindex="-1"></a><span class="fu">cat</span>(<span class="st">"Final taxonomy saved:"</span>, <span class="fu">dim</span>(final_export), <span class="st">"</span><span class="sc">\n</span><span class="st">"</span>)</span></code></pre></div><button title="Copy to Clipboard" class="code-copy-button"><i class="bi"></i></button></div>

@@ -10,6 +10,9 @@ project:
     - nanopore_coi_taxonomy.qmd
     - ont_mifish_taxonomy.qmd
     - illumina_its_taxonomy.qmd
+    - blast_lca_taxonomy.qmd
+    - illumina_coi_blast_lca.qmd
+    - nanopore_its_taxonomy.qmd
 
 website:
   title: "ICP ONT – Tree of Life"
@@ -39,12 +42,20 @@ website:
             href: nanopore_coi_taxonomy.qmd
           - text: "ITS taxonomy – Illumina"
             href: illumina_its_taxonomy.qmd
+          - text: "ITS taxonomy – Nanopore"
+            href: nanopore_its_taxonomy.qmd
             
       - text: "MiFish analyses"
         menu: 
           - text: "MiFish - ONT"
             href: ont_mifish_taxonomy.qmd
-            
+      
+      - text: "BLAST + LCA"
+        menu:
+          - text: "Methodology and MiFish testing"
+            href: blast_lca_taxonomy.qmd
+          - text: "Application to Illumina COI"
+            href: illumina_coi_blast_lca.qmd
 
 format:
   html:

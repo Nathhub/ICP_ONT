@@ -171,6 +171,10 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
     <a class="dropdown-item" href="./illumina_its_taxonomy.html">
  <span class="dropdown-text">ITS taxonomy – Illumina</span></a>
   </li>  
+        <li>
+    <a class="dropdown-item" href="./nanopore_its_taxonomy.html">
+ <span class="dropdown-text">ITS taxonomy – Nanopore</span></a>
+  </li>  
     </ul>
   </li>
   <li class="nav-item dropdown ">
@@ -181,6 +185,21 @@ pre > code.sourceCode > span > a:first-child::before { text-decoration: underlin
         <li>
     <a class="dropdown-item" href="./ont_mifish_taxonomy.html">
  <span class="dropdown-text">MiFish - ONT</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-blast--lca" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">BLAST + LCA</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-blast--lca">    
+        <li>
+    <a class="dropdown-item" href="./blast_lca_taxonomy.html">
+ <span class="dropdown-text">Methodology and MiFish testing</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./illumina_coi_blast_lca.html">
+ <span class="dropdown-text">Application to Illumina COI</span></a>
   </li>  
     </ul>
   </li>
@@ -586,7 +605,7 @@ Figure&nbsp;1: Percentage of environmental reads assigned at each taxonomic rank
 </div>
 </div>
 </div>
-<p>The largest absolute difference in assignment success is observed for ITS at class level (46.7 percentage points; higher for Illumina). Differences in assignment success should be considered when comparing richness and community composition.</p>
+<p>The largest absolute difference in assignment success is observed for ITS at class level (43.4 percentage points; higher for Illumina). Differences in assignment success should be considered when comparing richness and community composition.</p>
 </section>
 <section id="taxonomic-richness-and-overlap" class="level2">
 <h2 class="anchored" data-anchor-id="taxonomic-richness-and-overlap">Taxonomic richness and overlap</h2>
@@ -727,12 +746,12 @@ Table&nbsp;2: Species-level pooled taxonomic richness and overlap. Recovery is t
 <tr class="even">
 <td style="text-align: left;">ITS</td>
 <td style="text-align: right;">6</td>
-<td style="text-align: right;">4</td>
-<td style="text-align: right;">0</td>
-<td style="text-align: right;">6</td>
-<td style="text-align: right;">4</td>
-<td style="text-align: right;">0.00</td>
-<td style="text-align: right;">0.00</td>
+<td style="text-align: right;">2</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">16.67</td>
+<td style="text-align: right;">0.14</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">rbcL</td>
@@ -857,7 +876,7 @@ Figure&nbsp;4: Estimated probability of recovery by Nanopore as a function of me
 </div>
 </div>
 </div>
-<p>Shared taxa have a higher median relative abundance in 8 of 8 comparable marker/rank combinations, and a higher median prevalence in 8. Lower abundance and prevalence among Illumina-exclusive taxa indicate that differences in pooled richness are disproportionately associated with rare or infrequently observed taxonomic labels. Marker-specific classification differences may also contribute.</p>
+<p>Shared taxa have a higher median relative abundance in 10 of 10 comparable marker/rank combinations, and a higher median prevalence in 10. Lower abundance and prevalence among Illumina-exclusive taxa indicate that differences in pooled richness are disproportionately associated with rare or infrequently observed taxonomic labels. Marker-specific classification differences may also contribute.</p>
 </section>
 </section>
 <section id="influence-of-sequencing-depth-on-richness" class="level2">
@@ -1031,7 +1050,7 @@ Table&nbsp;3: Comparison of paired rarefied richness. Difference = Nanopore minu
 <td style="text-align: right;">-4.10</td>
 <td style="text-align: right;">94.72</td>
 <td style="text-align: right;">0.89</td>
-<td style="text-align: left;">0.1726</td>
+<td style="text-align: left;">0.1972</td>
 </tr>
 <tr class="even">
 <td style="text-align: left;">COI</td>
@@ -1048,11 +1067,11 @@ Table&nbsp;3: Comparison of paired rarefied richness. Difference = Nanopore minu
 <td style="text-align: left;">ITS</td>
 <td style="text-align: left;">Genus</td>
 <td style="text-align: right;">33</td>
-<td style="text-align: right;">19.48</td>
-<td style="text-align: right;">2.00</td>
-<td style="text-align: right;">-17.47</td>
-<td style="text-align: right;">10.32</td>
-<td style="text-align: right;">-0.13</td>
+<td style="text-align: right;">28.86</td>
+<td style="text-align: right;">48.00</td>
+<td style="text-align: right;">20.00</td>
+<td style="text-align: right;">166.84</td>
+<td style="text-align: right;">0.16</td>
 <td style="text-align: left;">&lt;1e-04</td>
 </tr>
 <tr class="even">
@@ -1060,11 +1079,11 @@ Table&nbsp;3: Comparison of paired rarefied richness. Difference = Nanopore minu
 <td style="text-align: left;">Species</td>
 <td style="text-align: right;">28</td>
 <td style="text-align: right;">2.00</td>
-<td style="text-align: right;">3.00</td>
 <td style="text-align: right;">1.00</td>
-<td style="text-align: right;">150.00</td>
-<td style="text-align: right;">0.16</td>
-<td style="text-align: left;">&lt;1e-04</td>
+<td style="text-align: right;">0.00</td>
+<td style="text-align: right;">100.00</td>
+<td style="text-align: right;">-0.12</td>
+<td style="text-align: left;">0.6064</td>
 </tr>
 <tr class="odd">
 <td style="text-align: left;">rbcL</td>
@@ -1086,7 +1105,7 @@ Table&nbsp;3: Comparison of paired rarefied richness. Difference = Nanopore minu
 <td style="text-align: right;">-3.11</td>
 <td style="text-align: right;">96.09</td>
 <td style="text-align: right;">0.83</td>
-<td style="text-align: left;">0.0025</td>
+<td style="text-align: left;">0.0029</td>
 </tr>
 </tbody>
 </table>
@@ -1095,7 +1114,7 @@ Table&nbsp;3: Comparison of paired rarefied richness. Difference = Nanopore minu
 </figure>
 </div>
 </div>
-<p>Across the analysed marker/rank combinations, the median paired richness ratio after standardisation ranges from 10.3% to 150%. Persistent differences after standardisation suggest that the number of assigned reads alone cannot explain differences in richness. The sample-level comparison must be distinguished from pooled taxonomic inventories, which also reflect how consistently taxa are recovered across samples.</p>
+<p>Across the analysed marker/rank combinations, the median paired richness ratio after standardisation ranges from 48.6% to 166.8%. Persistent differences after standardisation suggest that the number of assigned reads alone cannot explain differences in richness. The sample-level comparison must be distinguished from pooled taxonomic inventories, which also reflect how consistently taxa are recovered across samples.</p>
 </section>
 </section>
 <section id="alpha-diversity" class="level2">
@@ -1240,7 +1259,7 @@ Figure&nbsp;8: Spearman correlations between Illumina and Nanopore community dis
 <section id="key-findings-and-implications" class="level2">
 <h2 class="anchored" data-anchor-id="key-findings-and-implications">Key findings and implications</h2>
 <ul>
-<li><strong>Taxonomic recovery:</strong> Across markers with species assignments, 0–98.4% of Nanopore species-level labels are also detected by Illumina. Pooled inventories and assignment success provide complementary measures of workflow performance.</li>
+<li><strong>Taxonomic recovery:</strong> Across markers with species assignments, 50–98.4% of Nanopore species-level labels are also detected by Illumina. Pooled inventories and assignment success provide complementary measures of workflow performance.</li>
 <li><strong>Sequencing depth:</strong> Differences in paired richness after standardisation reflect factors beyond usable read depth, potentially including sequencing errors, variant reconstruction, taxonomic classification and amplification effects.</li>
 <li><strong>Ecological agreement:</strong> Bray–Curtis correlations reach at least 0.8 at both genus and species level for 16S, 18S, COI, rbcL (descriptive threshold). Community dissimilarity agreement should be considered alongside richness and diversity bias when assessing suitability for biodiversity monitoring.</li>
 </ul>

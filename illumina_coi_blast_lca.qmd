@@ -1,0 +1,258 @@
+---
+title: "Revisiting COI taxonomic assignment with BLASTn and LCA"
+subtitle: "Illumina sequencing"
+execute:
+  echo: false
+  message: false
+  cache: false
+fig-align: center
+---
+
+```{r}
+#| label: coi-revisit-setup
+#| include: false
+library(ggplot2)
+library(knitr)
+
+locations <- c("data/Illumina/COI", "data/Illumina", "taxonomy_core_nt/COI_harmonised")
+files <- file.path(locations, "COI_harmonised.rds")
+if (!any(file.exists(files))) stop("Place COI_harmonised.rds in data/Illumina/COI/ before rendering.")
+h <- readRDS(files[which(file.exists(files))[1]])
+ranks <- c("Phylum","Class","Order","Family","Genus","Species")
+a <- h$integrated[, ranks, drop = FALSE]
+b <- h$revised[, ranks, drop = FALSE]
+q <- h$qc
+w <- q$Sample_reads
+n <- nrow(a)
+stopifnot(identical(rownames(a), unname(h$sequences)),
+          identical(rownames(b), rownames(a)), identical(names(h$sequences), q$Query),
+          identical(rownames(h$integrated_ids), q$Query),
+          identical(rownames(h$revised_ids), q$Query),
+          !anyDuplicated(q$Query), all(is.finite(w)), sum(w)>0)
+num <- function(x) format(x, big.mark=",", scientific=FALSE, trim=TRUE)
+pc <- function(x) sprintf("%.1f%%", x)
+rank_f <- function(x) factor(x, levels=rev(ranks))
+methods <- c("Integrated"="#344F72","BLAST + LCA"="#008477")
+groups <- c(Metazoa="#235789", "Other eukaryotes"="#20958A", Bacteria="#D57D2B",
+            Archaea="#85569D", Unresolved="#A0AAB2")
+grp <- sub("^Other_Eukaryota$", "Other eukaryotes", q$BLAST_group)
+stopifnot(all(grp %in% names(groups)))
+style <- theme_minimal(base_size=11) +
+  theme(panel.grid.major.y=element_blank(), panel.grid.minor=element_blank(),
+        panel.spacing.x=grid::unit(1.7,"lines"), legend.position="bottom", legend.title=element_blank(),
+        axis.title.y=element_blank(), strip.text=element_text(face="bold"),
+        axis.text.y=element_text(colour="#23394A"), plot.margin=margin(6,14,6,6))
+percent_axis <- function() scale_x_continuous(breaks=seq(0,100,25),
+   labels=function(x) paste0(x,"%"), expand=expansion(mult=c(.025,.045)), limits=c(0,100.001))
+cv <- h$coverage
+covval <- function(method,rank,metric) cv[cv$Method==method & cv$Rank==rank,metric]
+missing_ph <- is.na(a[,"Phylum"])
+new_ph <- missing_ph & !is.na(b[,"Phylum"])
+hits <- q$Raw_status!="no_hits"
+bind <- function(x) do.call(rbind,unname(x))
+# Reproduce agreement_final.tsv from the harmonised object alone.
+# Unresolved identical names count only as nominal matches. Ancestor counts
+# and read sums come from script 07's disjoint review categories.
+norm <- function(x) tolower(trimws(gsub("[_[:space:]]+"," ",x)))
+ag <- bind(lapply(ranks,function(r){
+  both <- !is.na(a[,r]) & !is.na(b[,r])
+  x <- h$integrated_ids[,r]
+  y <- h$revised_ids[,r]
+  strict <- both & !is.na(x) & !is.na(y) & x==y
+  nominal <- both & is.na(x) & norm(a[,r])==norm(b[,r])
+  rr <- h$review
+  anc <- rr$Rank==r & rr$Outcome=="Ancestor_descendant"
+  ref <- h$agreement[h$agreement$Rank==r,]
+  stopifnot(sum(both)==ref$Both, sum(strict)==ref$Same_ID,
+            sum(rr$ASVs[anc])==ref$Ancestor_descendant)
+  one <- function(metric,weights,extra){
+    total <- sum(weights[both])
+    vals <- c(sum(weights[strict]),sum(weights[nominal]),extra)
+    stopifnot(sum(vals)<=total)
+    data.frame(Rank=r,Metric=metric,Compared=total,
+      Exact=vals[1],Name=vals[2],Hierarchy=vals[3],Other=total-sum(vals),
+      Compatible=if(total) 100*sum(vals)/total else NA_real_)
+  }
+  rbind(one("ASVs",rep(1,n),sum(rr$ASVs[anc])),one("Reads",w,sum(rr$Reads[anc])))
+}))
+aa <- subset(ag,Metric=="ASVs")
+ar <- subset(ag,Metric=="Reads")
+```
+
+## Why revisit COI?
+
+The [integrated COI analysis](illumina_coi_taxonomy.qmd) used DADA2 with eKOI and MZG and VSEARCH with MIDORI2. It selected one reference database per ASV to preserve a coherent lineage. Even after combining the three sources, **`r num(sum(missing_ph))` of `r num(n)` ASVs lacked a phylum assignment**.
+
+We used the [BLASTn + LCA pipeline](blast_lca_taxonomy.qmd) to ask what those sequences represented and whether a broader reference collection could improve taxonomic resolution. The clearest gain was at broad ranks. The integrated approach retained more species assignments.
+
+```{r}
+#| label: fig-coi-revisit-gap
+#| fig-cap: "Coverage of the integrated taxonomy after removing unresolved species labels. Each bar represents all ASVs."
+#| fig-width: 8
+#| fig-height: 3.1
+d <- subset(cv,Method=="Integrated")
+g <- rbind(data.frame(Rank=d$Rank,Status="Assigned",Value=d$ASV_pct),
+           data.frame(Rank=d$Rank,Status="Unassigned",Value=100-d$ASV_pct))
+ggplot(g,aes(Value,rank_f(Rank),fill=Status)) +
+  geom_col(width=.7,position=position_stack(reverse=TRUE)) +
+  geom_text(data=subset(g,Status=="Assigned"),aes(label=pc(Value)),hjust=-.15,size=3.3) +
+  scale_fill_manual(values=c(Assigned=methods[[1]],Unassigned="#E4EBF0")) +
+  percent_axis() + labs(x=NULL) + style
+```
+
+## Applying BLASTn + LCA
+
+BLASTn returned at least one hit against the 17 October 2026 release of *core_nt* for **`r num(sum(hits))` ASVs (`r pc(100*mean(hits))`)**. The remaining `r num(sum(!hits))` had no reported match. A hit alone says little about the taxonomic resolution it supports.
+
+We required ≥75% identity and ≥95% query coverage, then calculated the informative LCA from hits within **1% of the best eligible bit score**. We excluded provisional assignments. The highest-scoring contributing hit supplied the identity used to limit the reported rank. A single distant reference could otherwise yield a species-level LCA.
+
+```{r}
+#| label: tbl-coi-revisit-limits
+#| tbl-cap: "Provisional identity thresholds for COI. The LCA can still be broader than the permitted rank."
+kable(data.frame(Rank=c("Domain or kingdom","Phylum or class","Order or family","Genus","Species"),
+                 Minimum=c("75%","80%","85%","90%","98%")),
+      col.names=c("Taxonomic rank","Minimum identity"),align=c("l","r"))
+```
+
+::: {.callout-note collapse="true"}
+## How we chose the thresholds
+
+We tested bit score windows of 0%, 1%, 2% and 5%. At 1%, lowering the family threshold from 90% to 85% added 1,871 assignments. Lowering the genus threshold from 95% to 90% added 1,069. Of the 273 additional genus calls that could be compared, 262 agreed with the integrated taxonomy. The remaining 796 had no integrated genus call.
+
+Only 36 of 125 comparable phylum calls in the 75–<80% identity interval agreed, so we raised the phylum threshold to 80%. These choices reflect this dataset. We used the same integrated assignments for tuning and comparison, so agreement cannot independently validate accuracy.
+:::
+
+## What did the broader search recover?
+
+BLAST + LCA supplied a phylum for **`r num(sum(new_ph))` of the `r num(sum(missing_ph))` previously unassigned ASVs** (`r pc(100*sum(new_ph)/sum(missing_ph))`). These included `r num(sum(new_ph & grp=="Metazoa"))` metazoan and `r num(sum(new_ph & grp=="Bacteria"))` bacterial assignments. At each rank we counted only ASVs missing that particular rank in the integrated table.
+
+```{r}
+#| label: fig-coi-revisit-recovery
+#| fig-cap: "Additional ASVs classified by BLAST + LCA, grouped by their revised lineage. An ASV may contribute at several ranks."
+#| fig-width: 8
+#| fig-height: 3.6
+gain <- bind(lapply(ranks,function(r){
+  keep <- is.na(a[,r]) & !is.na(b[,r])
+  data.frame(Rank=r, Group=names(groups),
+             Count=as.integer(table(factor(grp[keep],levels=names(groups)))))
+}))
+ggplot(gain,aes(Count,rank_f(Rank),fill=factor(Group,levels=names(groups)))) +
+  geom_col(width=.7,position=position_stack(reverse=TRUE)) +
+  scale_fill_manual(values=groups) + scale_x_continuous(labels=num) +
+  labs(x="Additional ASVs") + style
+```
+
+### Bacterial COI homologues
+
+In a separate check at ≥95% identity and coverage, 143 of 201 bacterial ASVs were exactly 313 bp long, the expected amplicon length. Filtering on length alone would retain those bacterial sequences. The longer 349 and 352 bp products also included bacterial oxidase genes.
+
+```{r}
+#| label: fig-coi-revisit-length
+#| fig-cap: "Length distribution under the revised thresholds. The plot focuses on 290–365 bp. Vertical lines mark 313, 349 and 352 bp. The vertical axis uses a square-root scale to reveal smaller peaks."
+#| fig-width: 8
+#| fig-height: 3.6
+lengths_df <- data.frame(Length=nchar(h$sequences),Group=factor(grp,levels=names(groups)))
+ld <- as.data.frame(table(lengths_df))
+ld$Length <- as.numeric(as.character(ld$Length))
+ld <- subset(ld,Freq>0)
+ggplot(ld,aes(Length,Freq,colour=Group)) +
+  geom_vline(xintercept=c(313,349,352),linetype=3,colour="grey50") +
+  geom_segment(aes(xend=Length,y=0,yend=Freq),linewidth=.5,alpha=.55) +
+  geom_point(size=1.9,alpha=.85) + scale_colour_manual(values=groups) +
+  scale_x_continuous(breaks=c(290,300,313,325,335,349,352,365)) +
+  scale_y_sqrt(labels=num) + coord_cartesian(xlim=c(290,365)) +
+  labs(x="Amplicon length (bp)",y="ASVs") + style +
+  theme(axis.title.y=element_text(),axis.text.x=element_text(angle=45,hjust=1))
+```
+
+::: {.callout-note collapse="true"}
+## Evidence from six bacterial reference genomes
+
+We checked the GenBank annotations at the alignment coordinates of representative best hits. Together the six references accounted for 155 of the 201 bacterial ASVs in the high-identity check. Five explicitly annotated subunit I or *cox1*. The sixth reported a putative cytochrome c oxidase without specifying the subunit.
+
+| Reference | GenBank interval | ASVs | Annotation |
+|---|---|---:|---|
+| *Pelagibacter* nBUS_49 | CP172837.1 1130108–1130420 | 119 | *ctaD* |
+| *Levibacter* | CP159808.1 1730259–1730571 | 13 | *ctaD* |
+| *Pelagibacter ubique* | CP000084.1 141878–142190 | 2 | *cox1* |
+| *Pelagibacter* Uisw_136 | CP159812.1 1105780–1106128 | 9 | cbb3-type subunit I |
+| *Photobacterium profundum* | CR378676.1 93761–94109 | 4 | Putative oxidase |
+| *Formosa* | CP017259.1 1453210–1453561 | 8 | Polypeptide I |
+
+These results support bacterial co-amplification for the intervals examined. They do not establish the origin of every low-identity match.
+:::
+
+## Comparing the two approaches
+
+We removed unresolved species labels such as *Picobiliphyte sp.* from both tables while retaining higher ranks. This removed 188 integrated and nine BLAST species calls. ASV counts include all variants. Read percentages use the 33 environmental samples and exclude the extraction control and no-template control.
+
+### Taxonomic resolution
+
+A lineage can include a class but lack an explicit phylum. We therefore counted an ASV as reaching a rank if either that rank or a more specific one was available. This measures resolution without filling gaps in either taxonomy.
+
+```{r}
+#| label: fig-coi-revisit-resolution
+#| fig-cap: "Cumulative resolution across all ASVs and environmental reads. Each point includes assignments at the indicated rank or deeper."
+#| fig-width: 8
+#| fig-height: 3.9
+res <- rbind(data.frame(cv,Metric="ASVs",Value=cv$At_or_deeper_pct),
+             data.frame(cv,Metric="Reads",Value=cv$Reads_at_or_deeper_pct))
+res$Method <- factor(res$Method,levels=c("Integrated","Revised"),labels=names(methods))
+ggplot(res,aes(Value,rank_f(Rank),colour=Method,shape=Method)) +
+  geom_point(size=2.7) + facet_wrap(~Metric,nrow=1) +
+  scale_colour_manual(values=methods) + scale_shape_manual(values=c(16,17)) +
+  percent_axis() + labs(x=NULL) + style
+```
+
+BLAST + LCA reached at least class level for **`r pc(covval("Revised","Class","Reads_at_or_deeper_pct"))` of reads**, compared with `r pc(covval("Integrated","Class","Reads_at_or_deeper_pct"))` for the integrated approach. At genus level BLAST classified more ASVs, yet the integrated approach classified more reads. At species level the integrated approach retained `r num(sum(!is.na(a[,"Species"])))` assignments versus `r num(sum(!is.na(b[,"Species"])))` for BLAST.
+
+A single abundant lineage helps explain the drop at family level. The integrated table assigned 39 ASVs representing 14.32% of reads to Thraustochytriaceae. The unrestricted LCA placed 38 in Thraustochytrida, but none reached the 85% threshold for order or family. ASV_1 alone contributed 1,149,064 reads at 83.99% identity.
+
+### Agreement among shared assignments
+
+We compared only ASVs with an explicit assignment from both methods at the same rank. We used NCBI TaxIDs to reconcile synonyms. Where a TaxID remained unresolved, we recorded identical standardised names separately. We also distinguished an ancestor and its descendant from an exact match. For example, the NCBI lineage links Labyrinthulomycetes with Bigyra and Ochrophyta with Bacillariophyta.
+
+```{r}
+#| label: fig-coi-revisit-agreement
+#| fig-cap: "Agreement among jointly assigned ASVs and their reads. Each colour adds a distinct category. The final segment includes incompatible assignments and unresolved comparisons."
+#| fig-width: 8
+#| fig-height: 3.9
+pal <- c("Same TaxID"="#20596D","Name only"="#3FAE99","Same lineage"="#E4AD54",
+         "Other or unresolved"="#D8DEE5")
+long <- bind(lapply(seq_along(pal),function(i){
+  data.frame(Rank=ag$Rank,Metric=ag$Metric,Type=names(pal)[i],
+             Value=100*ag[[c("Exact","Name","Hierarchy","Other")[i]]]/ag$Compared)
+}))
+long <- long[is.finite(long$Value), ]
+long$Type <- factor(long$Type,levels=names(pal))
+ggplot(long,aes(Value,rank_f(Rank),fill=Type)) +
+  geom_col(width=.72,position=position_stack(reverse=TRUE),orientation="y") +
+  facet_wrap(~Metric,nrow=1) + scale_fill_manual(values=pal) +
+  percent_axis() + labs(x=NULL) + style
+```
+
+```{r}
+#| label: tbl-coi-revisit-compatibility
+#| tbl-cap: "Compatibility includes matching TaxIDs, matching names where IDs were unresolved, and ancestor–descendant relationships. The denominator changes at each rank."
+kable(data.frame(Rank=ranks,Compared=num(aa$Compared),ASVs=pc(aa$Compatible),
+                 Reads=pc(ar$Compatible)),align=c("l","r","r","r"),
+      col.names=c("Rank","Shared ASVs","Compatible ASVs","Compatible reads"))
+```
+
+Compatibility exceeded 90% at genus and species levels among shared ASVs. The comparison covers only **`r num(aa$Compared[6])` shared species assignments**. Some discrepancies crossed major groups, including ASVs classified as diatoms by the integrated approach and molluscs by BLAST. We retained these disagreements for review.
+
+::: {.callout-tip}
+## Implications for the Illumina–Nanopore comparison
+
+We retained the integrated taxonomy for the existing platform comparison. It provided greater species-level coverage, and applying the revised pipeline only to Illumina would introduce a methodological difference between platforms.
+
+The broader search explains part of the original assignment gap, particularly bacterial co-amplification. Before changing the main workflow, we would evaluate the same settings on Nanopore COI sequences and test classification accuracy against independent references.
+:::
+
+## Conclusion
+
+The BLASTn + LCA approach substantially improved taxonomic coverage at higher ranks, particularly at phylum and class levels. Bacteria accounted for 68.9% and 60.7% of the additional ASV assignments at these ranks, respectively, highlighting the extent of non-target amplification by COI primers. However, eukaryotes accounted for most of the additional reads (67.9% and 78.2%, respectively), predominantly microbial eukaryotes.
+
+Both approaches showed high taxonomic compatibility at genus (94.3%) and species (92.2%) levels among jointly classified ASVs, although the integrated targeted approach retained greater species-level resolution.
+
+Overall, BLASTn + LCA provides a valuable complementary approach for characterising previously unassigned diversity, identifying non-target amplification and assessing the taxonomic breadth captured by COI metabarcoding. The integrated targeted approach was therefore retained for the Illumina–Nanopore comparison, pending equivalent evaluation of the BLASTn + LCA pipeline on Nanopore data.

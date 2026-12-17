@@ -78,7 +78,7 @@ params <- tribble(
   "18S",    "270 / 255", "PR2 5.1.0",
   "COI",    "260 / 260", "MIDORI2 GB273",
   "MiFish", "None",      "MitoFish (Jul 2026)",
-  "ITS",    "270 / 270", "UNITE (Feb 2025)",
+  "ITS",    "270 / 270", "UNITE + EUKARYOME (see ITS report)",
   "rbcL",   "250 / 250", "Diat.barcode 16.3"
 )
 
@@ -102,21 +102,24 @@ params |>
 
 - **Filtering:** `maxEE = c(2,3)`, `maxN = 0`, `minLen = 200`, `rm.phix = TRUE`.
 - **Denoising:** Independent forward/reverse error models, with `pool = "pseudo"`.
-- **Paired-end merging:** `minOverlap = 90`, `trimOverhang = TRUE`.
+- **Paired-end merging:** `minOverlap = 90` for the original workflow; ITS2 was revised to `minOverlap = 12`. `trimOverhang = TRUE`.
 - **Chimera removal:** `method = "consensus"`, `allowOneOff = FALSE`.
-- **Taxonomy:** `assignTaxonomy()` using marker-specific reference databases; 16S species-level assignment additionally used `addSpecies()`.
+- **Taxonomy:** `assignTaxonomy()` using marker-specific reference databases; 16S species-level assignment additionally used `addSpecies()`. COI and ITS are supplemented by the integrated classification strategies described in their respective reports.
 
 Truncation lengths are expressed as R1/R2 in base pairs. "None" indicates no fixed-length truncation. Other unspecified settings used DADA2 defaults.
 
 
 ```{r load_data}
+#| cache: false
 data_dir <- "data/Illumina"
 markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL")
 
 for (m in markers) {
   track <- readRDS(file.path(data_dir, paste0(m, "_read-count-tracking.rds")))
   seqtab <- readRDS(file.path(data_dir, paste0(m, "_seqtab_nochim.rds")))
-  taxa   <- readRDS(file.path(data_dir, paste0(m, "_taxa.rds")))
+  tax_path <- file.path(data_dir, paste0(m, "_taxa.rds"))
+  taxa <- readRDS(tax_path)
+  cat(m, "taxonomy:", tax_path, "\n")
 
   assign(paste0("track_", m), track)
   assign(paste0("seqtab_", m), seqtab)
@@ -135,6 +138,9 @@ qc_samples <- map_dfr(markers, function(m) {
 
   # Match tracking rows to ASV table rows
   track <- track[rownames(seqtab), , drop = FALSE]
+  if (!isTRUE(all(as.numeric(track[, "nonchim"]) == rowSums(seqtab)))) {
+    cat("Check", m, ": tracking and sequence-table read counts differ.\n")
+  }
 
   tibble(
     marker = m,
@@ -306,7 +312,6 @@ p_retention_combined
 #| warning: false
 #| message: false
 
-library(tidyverse)
 library(vegan)
 
 markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL")
@@ -370,6 +375,9 @@ rarefaction_summary <- purrr::map_dfr(markers, function(m) {
     x <- x[!grepl("^22_COI_", rownames(x)), , drop = FALSE]
   }
 
+  x <- x[rowSums(x) > 0, , drop = FALSE]
+  stopifnot(nrow(x) > 0)
+
   depths <- unique(round(seq(1, min(rowSums(x)), length.out = 60)))
 
   purrr::map_dfr(depths, function(d) {
@@ -409,7 +417,7 @@ p_rarefaction_combined <- ggplot(
     colour = "Marker",
     fill = "Marker",
     title = "Rarefaction curves across markers",
-    subtitle = "Mean ± SD across biological samples"
+    subtitle = "Mean ± SD; zero-depth samples and COI sample 22 excluded"
   ) +
   theme_bw(base_size = 12) +
   theme(
@@ -433,7 +441,10 @@ These analyses aim to improve taxonomic resolution and classification coverage f
 
 # 📦 Building the phyloseq objects
 
+The taxonomy inputs retain the existing per-marker filenames. The COI and ITS inputs must contain the reviewed final classifications from the supplementary analyses.
+
 ```{r making_ps_objects}
+#| cache: false
 library(phyloseq)
 
 # Identify missing or unassigned taxonomy
@@ -451,7 +462,11 @@ for (m in markers) {
   taxa <- get(paste0("taxa_", m))
 
   # Check that taxonomy and ASV sequences match
-  stopifnot(setequal(colnames(seqtab), rownames(taxa)))
+  stopifnot(
+    !anyDuplicated(colnames(seqtab)),
+    !anyDuplicated(rownames(taxa)),
+    setequal(colnames(seqtab), rownames(taxa))
+  )
   
   # Align taxonomy to the ASV table
   taxa <- taxa[colnames(seqtab), , drop = FALSE]
@@ -533,14 +548,16 @@ diatom_families <- c(
 tax <- as(tax_table(ps_rbcL), "matrix")
 
 # Identify missing phylum assignments
-missing_phylum <- is.na(tax[, "Phylum"])
+missing_phylum <- is_unassigned(tax[, "Phylum"])
 
 # Identify diatoms based on class or family assignments
 is_diatom <- trimws(tax[, "Class"]) %in% diatom_classes |
   trimws(tax[, "Family"]) %in% diatom_families
 
 # Reconstruct phylum where supported by lower taxonomic ranks
-tax[missing_phylum & is_diatom, "Phylum"] <- "Bacillariophyta"
+reconstructed <- missing_phylum & is_diatom
+tax[reconstructed, "Phylum"] <- "Bacillariophyta"
+cat("rbcL: phylum reconstructed for", sum(reconstructed), "ASVs\n")
 
 # Update phyloseq object
 tax_table(ps_rbcL) <- tax_table(tax)
@@ -559,14 +576,26 @@ for (m in markers) {
 
   ps <- get(paste0("ps_", m))
 
-  stopifnot(all(ranks_to_keep %in% rank_names(ps)))
+  tax <- as(tax_table(ps), "matrix")
 
+  stopifnot(all(ranks_to_keep %in% colnames(tax)))
+
+  # Retain selected taxonomic ranks
   tax_table(ps) <- tax_table(
-    as(tax_table(ps), "matrix")[, ranks_to_keep, drop = FALSE]
+    tax[, ranks_to_keep, drop = FALSE]
   )
 
   assign(paste0("ps_", m), ps)
 }
+
+# Verify that no string-valued unassigned labels remain
+for (m in markers) {
+  tax <- as(tax_table(get(paste0("ps_", m))), "matrix")
+  stopifnot(!any(is_unassigned(tax) & !is.na(tax)))
+}
+
+cat("rbcL phylum assignments before abundance filtering:\n")
+print(table(tax_table(ps_rbcL)[, "Phylum"], useNA = "always"))
 ```
 
 ## Proportion of unassigned ASVs
@@ -581,7 +610,7 @@ unclassified_summary <- purrr::map_dfr(markers, function(m) {
   tax_df %>%
     summarise(across(
       everything(),
-      ~ sum(is.na(.))
+      ~ sum(is_unassigned(.))
     )) %>%
     pivot_longer(
       everything(),
@@ -678,8 +707,6 @@ p_unclassified
 #| warning: false
 #| message: false
 
-library(tidyverse)
-library(phyloseq)
 
 markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL")
 
@@ -701,11 +728,25 @@ assigned_summary <- purrr::map_dfr(markers, function(m) {
   
   tibble(
     Rank = colnames(tax_df),
-    n_assigned_ASVs = colSums(!is.na(tax_df)),
+    n_assigned_ASVs = vapply(tax_df, function(x) sum(!is_unassigned(x)), numeric(1)),
     Marker = m,
     total_ASVs = ntaxa(ps)
   )
 })
+
+# Ensure the two assignment summaries use complementary definitions.
+assignment_check <- assigned_summary %>%
+  mutate(Rank = as.character(Rank), Marker = as.character(Marker)) %>%
+  left_join(
+    unclassified_summary %>%
+      mutate(Rank = as.character(Rank), Marker = as.character(Marker)) %>%
+      select(Marker, Rank, n_unclassified_ASVs),
+    by = c("Marker", "Rank")
+  )
+stopifnot(all(
+  assignment_check$n_assigned_ASVs +
+    assignment_check$n_unclassified_ASVs == assignment_check$total_ASVs
+))
 
 # Keep only ranks that are actually present
 assigned_summary <- assigned_summary %>%
@@ -742,8 +783,6 @@ p_assigned_combined
 
 
 ```{r, warning=FALSE}
-library(microbiome)
-
 my_colors <- c(
   "#FF6666", "#8DD3C7", "#377EB8", "#4DAF4A",
   "#984EA3", "#A6D854", "#FFFF33", "#FF7F00",
@@ -760,47 +799,52 @@ plot_class_composition <- function(ps, marker, top_n = 20) {
   ps <- prune_samples(sample_sums(ps) > 0, ps)
   ps <- prune_taxa(taxa_sums(ps) > 0, ps)
 
-  # 2. Replace missing class assignments
+  # 2. Replace missing Class assignments
   tax <- as(tax_table(ps), "matrix")
 
-  tax[, "Class"][
-    is.na(tax[, "Class"]) |
-    trimws(tax[, "Class"]) == "" |
-    tolower(trimws(tax[, "Class"])) %in% c("na", "unclassified")
-  ] <- "Unassigned"
+  tax[is_unassigned(tax[, "Class"]), "Class"] <- "Unassigned"
 
   tax_table(ps) <- tax_table(tax)
 
-  # 3. Agglomerate to Class
-  ps_class <- tax_glom(
-    ps,
-    taxrank = "Class",
-    NArm = FALSE
-  )
-
-  # 4. Convert to relative abundance
-  ps_rel <- microbiome::transform(
-    ps_class,
-    "compositional"
-  )
-
-  # 5. Select top classes by mean relative abundance
-  top_classes <- microbiome::top_taxa(
-    ps_rel,
-    n = top_n
-  )
-
-  # 6. Melt and group remaining classes
-  df <- psmelt(ps_rel) %>%
+  # 3. Convert to long format and aggregate by Class
+  df <- psmelt(ps) %>%
     mutate(
       Class = as.character(Class),
-      Class_plot = if_else(
-        OTU %in% top_classes | Class == "Unassigned",
-        Class,
-        "Other"
-      ),
       Number = as.integer(
         stringr::str_extract(Sample, "^[0-9]+")
+      )
+    ) %>%
+    group_by(Sample, Number, Class) %>%
+    summarise(
+      Abundance = sum(Abundance),
+      .groups = "drop"
+    ) %>%
+    group_by(Sample) %>%
+    mutate(
+      Abundance = Abundance / sum(Abundance)
+    ) %>%
+    ungroup()
+
+  # 4. Select top 20 classes by mean relative abundance
+  top_classes <- df %>%
+    filter(Class != "Unassigned") %>%
+    group_by(Class) %>%
+    summarise(
+      Mean_abundance = sum(Abundance) /
+        n_distinct(df$Sample),
+      .groups = "drop"
+    ) %>%
+    arrange(desc(Mean_abundance)) %>%
+    slice_head(n = top_n) %>%
+    pull(Class)
+
+  # 5. Group remaining classes into "Other"
+  df <- df %>%
+    mutate(
+      Class_plot = if_else(
+        Class %in% top_classes | Class == "Unassigned",
+        Class,
+        "Other"
       )
     ) %>%
     group_by(Sample, Number, Class_plot) %>%
@@ -809,19 +853,9 @@ plot_class_composition <- function(ps, marker, top_n = 20) {
       .groups = "drop"
     )
 
-  # 7. Order classes by total relative abundance
-  class_order <- df %>%
-    filter(!Class_plot %in% c("Other", "Unassigned")) %>%
-    group_by(Class_plot) %>%
-    summarise(
-      Total = sum(Abundance),
-      .groups = "drop"
-    ) %>%
-    arrange(desc(Total)) %>%
-    pull(Class_plot)
-
+  # 6. Order classes by abundance
   class_order <- c(
-    class_order,
+    top_classes,
     intersect("Unassigned", unique(df$Class_plot)),
     intersect("Other", unique(df$Class_plot))
   )
@@ -831,7 +865,7 @@ plot_class_composition <- function(ps, marker, top_n = 20) {
     levels = class_order
   )
 
-  # 8. Assign colours
+  # 7. Assign colours
   plot_colors <- setNames(
     rep(my_colors, length.out = length(class_order)),
     class_order
@@ -845,7 +879,7 @@ plot_class_composition <- function(ps, marker, top_n = 20) {
     plot_colors["Other"] <- "#C0C0C0"
   }
 
-  # 9. Plot
+  # 8. Plot
   ggplot(
     df,
     aes(
@@ -949,6 +983,8 @@ plot_class_composition(ps_rbcL, "rbcL")
 
 ## Taxonomic richness across markers
 
+Richness summaries include biological samples only. Unique species are counted only when both genus and species are available; species assignment counts include all non-missing species labels.
+
 ```{r}
 #| label: taxonomic-richness
 
@@ -962,15 +998,19 @@ taxonomic_richness <- purrr::map_dfr(markers, function(m) {
 
   tax_df <- as.data.frame(as(tax_table(ps), "matrix"))
 
-  # Remove missing and unclassified assignments
-  clean_taxa <- function(x) {
-    x <- trimws(as.character(x))
-    x[tolower(x) %in% c("", "na", "unclassified")] <- NA
-    x
-  }
+  genus <- trimws(as.character(tax_df$Genus))
+  species <- trimws(gsub("_", " ", as.character(tax_df$Species)))
+  genus[is_unassigned(genus)] <- NA_character_
+  species[is_unassigned(species)] <- NA_character_
 
-  genus <- clean_taxa(tax_df$Genus)
-  species <- clean_taxa(tax_df$Species)
+  # Harmonise species epithets and binomials without changing taxonomy.
+  species_ok <- !is.na(genus) & !is.na(species)
+  species_names <- species[species_ok]
+  genus_prefix <- paste0(genus[species_ok], " ")
+  needs_prefix <- !startsWith(species_names, genus_prefix)
+  species_names[needs_prefix] <- paste0(
+    genus_prefix[needs_prefix], species_names[needs_prefix]
+  )
 
   tibble(
     Marker = m,
@@ -979,9 +1019,7 @@ taxonomic_richness <- purrr::map_dfr(markers, function(m) {
     Genus_assigned_pct = 100 * sum(!is.na(genus)) / ntaxa(ps),
     Unique_genera = n_distinct(genus, na.rm = TRUE),
     Species_assigned_ASVs = sum(!is.na(species)),
-    Unique_species = n_distinct(
-      paste(genus, species)[!is.na(species) & !is.na(genus)]
-    )
+    Unique_species = n_distinct(species_names)
   )
 })
 
@@ -1028,10 +1066,7 @@ taxa_richness <- purrr::map_dfr(markers, function(m) {
 
       x <- trimws(as.character(x))
 
-      x <- x[
-        !is.na(x) &
-        !tolower(x) %in% c("", "na", "unclassified")
-      ]
+      x <- x[!is_unassigned(x)]
 
       n_distinct(x)
     })
@@ -1110,5 +1145,6 @@ ps_illumina <- setNames(
   markers
 )
 
+dir.create("data/illumina", recursive = TRUE, showWarnings = FALSE)
 saveRDS(ps_illumina, "data/illumina/phyloseq_objects.rds")
 ```

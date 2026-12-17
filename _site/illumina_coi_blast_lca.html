@@ -1,0 +1,949 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml" lang="en" xml:lang="en"><head>
+
+<meta charset="utf-8">
+<meta name="generator" content="quarto-1.8.26">
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=yes">
+
+
+<title>Revisiting COI taxonomic assignment with BLASTn and LCA – ICP ONT – Tree of Life</title>
+<style>
+code{white-space: pre-wrap;}
+span.smallcaps{font-variant: small-caps;}
+div.columns{display: flex; gap: min(4vw, 1.5em);}
+div.column{flex: auto; overflow-x: auto;}
+div.hanging-indent{margin-left: 1.5em; text-indent: -1.5em;}
+ul.task-list{list-style: none;}
+ul.task-list li input[type="checkbox"] {
+  width: 0.8em;
+  margin: 0 0.8em 0.2em -1em; /* quarto-specific, see https://github.com/quarto-dev/quarto-cli/issues/4556 */ 
+  vertical-align: middle;
+}
+</style>
+
+
+<script src="site_libs/quarto-nav/quarto-nav.js"></script>
+<script src="site_libs/quarto-nav/headroom.min.js"></script>
+<script src="site_libs/clipboard/clipboard.min.js"></script>
+<script src="site_libs/quarto-search/autocomplete.umd.js"></script>
+<script src="site_libs/quarto-search/fuse.min.js"></script>
+<script src="site_libs/quarto-search/quarto-search.js"></script>
+<meta name="quarto:offset" content="./">
+<script src="site_libs/quarto-html/quarto.js" type="module"></script>
+<script src="site_libs/quarto-html/tabsets/tabsets.js" type="module"></script>
+<script src="site_libs/quarto-html/axe/axe-check.js" type="module"></script>
+<script src="site_libs/quarto-html/popper.min.js"></script>
+<script src="site_libs/quarto-html/tippy.umd.min.js"></script>
+<script src="site_libs/quarto-html/anchor.min.js"></script>
+<link href="site_libs/quarto-html/tippy.css" rel="stylesheet">
+<link href="site_libs/quarto-html/quarto-syntax-highlighting-587c61ba64f3a5504c4d52d930310e48.css" rel="stylesheet" id="quarto-text-highlighting-styles">
+<script src="site_libs/bootstrap/bootstrap.min.js"></script>
+<link href="site_libs/bootstrap/bootstrap-icons.css" rel="stylesheet">
+<link href="site_libs/bootstrap/bootstrap-e31584831b205ffbb2d98406f31c2a5b.min.css" rel="stylesheet" append-hash="true" id="quarto-bootstrap" data-mode="light">
+<script id="quarto-search-options" type="application/json">{
+  "location": "navbar",
+  "copy-button": false,
+  "collapse-after": 3,
+  "panel-placement": "end",
+  "type": "overlay",
+  "limit": 50,
+  "keyboard-shortcut": [
+    "f",
+    "/",
+    "s"
+  ],
+  "show-item-context": false,
+  "language": {
+    "search-no-results-text": "No results",
+    "search-matching-documents-text": "matching documents",
+    "search-copy-link-title": "Copy link to search",
+    "search-hide-matches-text": "Hide additional matches",
+    "search-more-match-text": "more match in this document",
+    "search-more-matches-text": "more matches in this document",
+    "search-clear-button-title": "Clear",
+    "search-text-placeholder": "",
+    "search-detached-cancel-button-title": "Cancel",
+    "search-submit-button-title": "Submit",
+    "search-label": "Search"
+  }
+}</script>
+
+
+</head>
+
+<body class="nav-fixed quarto-light">
+
+<div id="quarto-search-results"></div>
+  <header id="quarto-header" class="headroom fixed-top">
+    <nav class="navbar navbar-expand-lg " data-bs-theme="dark">
+      <div class="navbar-container container-fluid">
+      <div class="navbar-brand-container mx-auto">
+    <a class="navbar-brand" href="./index.html">
+    <span class="navbar-title">ICP ONT – Tree of Life</span>
+    </a>
+  </div>
+            <div id="quarto-search" class="" title="Search"></div>
+          <button class="navbar-toggler" type="button" data-bs-toggle="collapse" data-bs-target="#navbarCollapse" aria-controls="navbarCollapse" role="menu" aria-expanded="false" aria-label="Toggle navigation" onclick="if (window.quartoToggleHeadroom) { window.quartoToggleHeadroom(); }">
+  <span class="navbar-toggler-icon"></span>
+</button>
+          <div class="collapse navbar-collapse" id="navbarCollapse">
+            <ul class="navbar-nav navbar-nav-scroll me-auto">
+  <li class="nav-item">
+    <a class="nav-link" href="./index.html"> 
+<span class="menu-text">Overview</span></a>
+  </li>  
+  <li class="nav-item">
+    <a class="nav-link" href="./illumina_short.html"> 
+<span class="menu-text">Illumina</span></a>
+  </li>  
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-oxford-nanopore" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Oxford Nanopore</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-oxford-nanopore">    
+        <li>
+    <a class="dropdown-item" href="./ont_short.html">
+ <span class="dropdown-text">Short amplicons</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-comparative-analyses" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Comparative analyses</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-comparative-analyses">    
+        <li>
+    <a class="dropdown-item" href="./illumina_vs_ont_short.html">
+ <span class="dropdown-text">Illumina vs ONT – Short amplicons</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-supplementary-analyses" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">Supplementary analyses</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-supplementary-analyses">    
+        <li>
+    <a class="dropdown-item" href="./illumina_coi_taxonomy.html">
+ <span class="dropdown-text">COI taxonomy – Illumina</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./nanopore_coi_taxonomy.html">
+ <span class="dropdown-text">COI taxonomy – Nanopore</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./illumina_its_taxonomy.html">
+ <span class="dropdown-text">ITS taxonomy – Illumina</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./nanopore_its_taxonomy.html">
+ <span class="dropdown-text">ITS taxonomy – Nanopore</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-mifish-analyses" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">MiFish analyses</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-mifish-analyses">    
+        <li>
+    <a class="dropdown-item" href="./ont_mifish_taxonomy.html">
+ <span class="dropdown-text">MiFish - ONT</span></a>
+  </li>  
+    </ul>
+  </li>
+  <li class="nav-item dropdown ">
+    <a class="nav-link dropdown-toggle" href="#" id="nav-menu-blast--lca" role="link" data-bs-toggle="dropdown" aria-expanded="false">
+ <span class="menu-text">BLAST + LCA</span>
+    </a>
+    <ul class="dropdown-menu" aria-labelledby="nav-menu-blast--lca">    
+        <li>
+    <a class="dropdown-item" href="./blast_lca_taxonomy.html">
+ <span class="dropdown-text">Methodology and MiFish testing</span></a>
+  </li>  
+        <li>
+    <a class="dropdown-item" href="./illumina_coi_blast_lca.html">
+ <span class="dropdown-text">Application to Illumina COI</span></a>
+  </li>  
+    </ul>
+  </li>
+</ul>
+          </div> <!-- /navcollapse -->
+            <div class="quarto-navbar-tools">
+</div>
+      </div> <!-- /container-fluid -->
+    </nav>
+</header>
+<!-- content -->
+<div id="quarto-content" class="quarto-container page-columns page-rows-contents page-layout-article page-navbar">
+<!-- sidebar -->
+<!-- margin-sidebar -->
+    <div id="quarto-margin-sidebar" class="sidebar margin-sidebar">
+        <nav id="TOC" role="doc-toc" class="toc-active">
+    <h2 id="toc-title">On this page</h2>
+   
+  <ul>
+  <li><a href="#why-revisit-coi" id="toc-why-revisit-coi" class="nav-link active" data-scroll-target="#why-revisit-coi">Why revisit COI?</a></li>
+  <li><a href="#applying-blastn-lca" id="toc-applying-blastn-lca" class="nav-link" data-scroll-target="#applying-blastn-lca">Applying BLASTn + LCA</a></li>
+  <li><a href="#what-did-the-broader-search-recover" id="toc-what-did-the-broader-search-recover" class="nav-link" data-scroll-target="#what-did-the-broader-search-recover">What did the broader search recover?</a>
+  <ul class="collapse">
+  <li><a href="#bacterial-coi-homologues" id="toc-bacterial-coi-homologues" class="nav-link" data-scroll-target="#bacterial-coi-homologues">Bacterial COI homologues</a></li>
+  </ul></li>
+  <li><a href="#comparing-the-two-approaches" id="toc-comparing-the-two-approaches" class="nav-link" data-scroll-target="#comparing-the-two-approaches">Comparing the two approaches</a>
+  <ul class="collapse">
+  <li><a href="#taxonomic-resolution" id="toc-taxonomic-resolution" class="nav-link" data-scroll-target="#taxonomic-resolution">Taxonomic resolution</a></li>
+  <li><a href="#agreement-among-shared-assignments" id="toc-agreement-among-shared-assignments" class="nav-link" data-scroll-target="#agreement-among-shared-assignments">Agreement among shared assignments</a></li>
+  </ul></li>
+  <li><a href="#conclusion" id="toc-conclusion" class="nav-link" data-scroll-target="#conclusion">Conclusion</a></li>
+  </ul>
+</nav>
+    </div>
+<!-- main -->
+<main class="content" id="quarto-document-content">
+
+<header id="title-block-header" class="quarto-title-block default">
+<div class="quarto-title">
+<h1 class="title">Revisiting COI taxonomic assignment with BLASTn and LCA</h1>
+<p class="subtitle lead">Illumina sequencing</p>
+</div>
+
+
+
+<div class="quarto-title-meta">
+
+    
+  
+    
+  </div>
+  
+
+
+</header>
+
+
+<section id="why-revisit-coi" class="level2">
+<h2 class="anchored" data-anchor-id="why-revisit-coi">Why revisit COI?</h2>
+<p>The <a href="./illumina_coi_taxonomy.html">integrated COI analysis</a> used DADA2 with eKOI and MZG and VSEARCH with MIDORI2. It selected one reference database per ASV to preserve a coherent lineage. Even after combining the three sources, <strong>9,390 of 15,725 ASVs lacked a phylum assignment</strong>.</p>
+<p>We used the <a href="./blast_lca_taxonomy.html">BLASTn + LCA pipeline</a> to ask what those sequences represented and whether a broader reference collection could improve taxonomic resolution. The clearest gain was at broad ranks. The integrated approach retained more species assignments.</p>
+<div class="cell">
+<div class="cell-output-display">
+<div id="fig-coi-revisit-gap" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-coi-revisit-gap-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="illumina_coi_blast_lca_files/figure-html/fig-coi-revisit-gap-1.png" class="img-fluid figure-img" width="768">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-coi-revisit-gap-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;1: Coverage of the integrated taxonomy after removing unresolved species labels. Each bar represents all ASVs.
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+</section>
+<section id="applying-blastn-lca" class="level2">
+<h2 class="anchored" data-anchor-id="applying-blastn-lca">Applying BLASTn + LCA</h2>
+<p>BLASTn returned at least one hit against the 17 October 2026 release of <em>core_nt</em> for <strong>14,977 ASVs (95.2%)</strong>. The remaining 748 had no reported match. A hit alone says little about the taxonomic resolution it supports.</p>
+<p>We required ≥75% identity and ≥95% query coverage, then calculated the informative LCA from hits within <strong>1% of the best eligible bit score</strong>. We excluded provisional assignments. The highest-scoring contributing hit supplied the identity used to limit the reported rank. A single distant reference could otherwise yield a species-level LCA.</p>
+<div class="cell">
+<div id="tbl-coi-revisit-limits" class="cell quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-tbl figure">
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-coi-revisit-limits-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table&nbsp;1: Provisional identity thresholds for COI. The LCA can still be broader than the permitted rank.
+</figcaption>
+<div aria-describedby="tbl-coi-revisit-limits-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<div class="cell-output-display">
+<table class="do-not-create-environment cell caption-top table table-sm table-striped small">
+<thead>
+<tr class="header">
+<th style="text-align: left;">Taxonomic rank</th>
+<th style="text-align: right;">Minimum identity</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">Domain or kingdom</td>
+<td style="text-align: right;">75%</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Phylum or class</td>
+<td style="text-align: right;">80%</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">Order or family</td>
+<td style="text-align: right;">85%</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Genus</td>
+<td style="text-align: right;">90%</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">Species</td>
+<td style="text-align: right;">98%</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</figure>
+</div>
+</div>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center collapsed" data-bs-toggle="collapse" data-bs-target=".callout-1-contents" aria-controls="callout-1" aria-expanded="false" aria-label="Toggle callout">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Note</span>How we chose the thresholds
+</div>
+<div class="callout-btn-toggle d-inline-block border-0 py-1 ps-1 pe-0 float-end"><i class="callout-toggle"></i></div>
+</div>
+<div id="callout-1" class="callout-1-contents callout-collapse collapse">
+<div class="callout-body-container callout-body">
+<p>We tested bit score windows of 0%, 1%, 2% and 5%. At 1%, lowering the family threshold from 90% to 85% added 1,871 assignments. Lowering the genus threshold from 95% to 90% added 1,069. Of the 273 additional genus calls that could be compared, 262 agreed with the integrated taxonomy. The remaining 796 had no integrated genus call.</p>
+<p>Only 36 of 125 comparable phylum calls in the 75–&lt;80% identity interval agreed, so we raised the phylum threshold to 80%. These choices reflect this dataset. We used the same integrated assignments for tuning and comparison, so agreement cannot independently validate accuracy.</p>
+</div>
+</div>
+</div>
+</section>
+<section id="what-did-the-broader-search-recover" class="level2">
+<h2 class="anchored" data-anchor-id="what-did-the-broader-search-recover">What did the broader search recover?</h2>
+<p>BLAST + LCA supplied a phylum for <strong>3,515 of the 9,390 previously unassigned ASVs</strong> (37.4%). These included 288 metazoan and 2,421 bacterial assignments. At each rank we counted only ASVs missing that particular rank in the integrated table.</p>
+<div class="cell">
+<div class="cell-output-display">
+<div id="fig-coi-revisit-recovery" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-coi-revisit-recovery-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="illumina_coi_blast_lca_files/figure-html/fig-coi-revisit-recovery-1.png" class="img-fluid figure-img" width="768">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-coi-revisit-recovery-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;2: Additional ASVs classified by BLAST + LCA, grouped by their revised lineage. An ASV may contribute at several ranks.
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<section id="bacterial-coi-homologues" class="level3">
+<h3 class="anchored" data-anchor-id="bacterial-coi-homologues">Bacterial COI homologues</h3>
+<p>In a separate check at ≥95% identity and coverage, 143 of 201 bacterial ASVs were exactly 313 bp long, the expected amplicon length. Filtering on length alone would retain those bacterial sequences. The longer 349 and 352 bp products also included bacterial oxidase genes.</p>
+<div class="cell">
+<div class="cell-output-display">
+<div id="fig-coi-revisit-length" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-coi-revisit-length-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="illumina_coi_blast_lca_files/figure-html/fig-coi-revisit-length-1.png" class="img-fluid figure-img" width="768">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-coi-revisit-length-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;3: Length distribution under the revised thresholds. The plot focuses on 290–365 bp. Vertical lines mark 313, 349 and 352 bp. The vertical axis uses a square-root scale to reveal smaller peaks.
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<div class="callout callout-style-default callout-note callout-titled">
+<div class="callout-header d-flex align-content-center collapsed" data-bs-toggle="collapse" data-bs-target=".callout-2-contents" aria-controls="callout-2" aria-expanded="false" aria-label="Toggle callout">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Note</span>Evidence from six bacterial reference genomes
+</div>
+<div class="callout-btn-toggle d-inline-block border-0 py-1 ps-1 pe-0 float-end"><i class="callout-toggle"></i></div>
+</div>
+<div id="callout-2" class="callout-2-contents callout-collapse collapse">
+<div class="callout-body-container callout-body">
+<p>We checked the GenBank annotations at the alignment coordinates of representative best hits. Together the six references accounted for 155 of the 201 bacterial ASVs in the high-identity check. Five explicitly annotated subunit I or <em>cox1</em>. The sixth reported a putative cytochrome c oxidase without specifying the subunit.</p>
+<table class="caption-top table">
+<colgroup>
+<col style="width: 23%">
+<col style="width: 23%">
+<col style="width: 30%">
+<col style="width: 23%">
+</colgroup>
+<thead>
+<tr class="header">
+<th>Reference</th>
+<th>GenBank interval</th>
+<th style="text-align: right;">ASVs</th>
+<th>Annotation</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td><em>Pelagibacter</em> nBUS_49</td>
+<td>CP172837.1 1130108–1130420</td>
+<td style="text-align: right;">119</td>
+<td><em>ctaD</em></td>
+</tr>
+<tr class="even">
+<td><em>Levibacter</em></td>
+<td>CP159808.1 1730259–1730571</td>
+<td style="text-align: right;">13</td>
+<td><em>ctaD</em></td>
+</tr>
+<tr class="odd">
+<td><em>Pelagibacter ubique</em></td>
+<td>CP000084.1 141878–142190</td>
+<td style="text-align: right;">2</td>
+<td><em>cox1</em></td>
+</tr>
+<tr class="even">
+<td><em>Pelagibacter</em> Uisw_136</td>
+<td>CP159812.1 1105780–1106128</td>
+<td style="text-align: right;">9</td>
+<td>cbb3-type subunit I</td>
+</tr>
+<tr class="odd">
+<td><em>Photobacterium profundum</em></td>
+<td>CR378676.1 93761–94109</td>
+<td style="text-align: right;">4</td>
+<td>Putative oxidase</td>
+</tr>
+<tr class="even">
+<td><em>Formosa</em></td>
+<td>CP017259.1 1453210–1453561</td>
+<td style="text-align: right;">8</td>
+<td>Polypeptide I</td>
+</tr>
+</tbody>
+</table>
+<p>These results support bacterial co-amplification for the intervals examined. They do not establish the origin of every low-identity match.</p>
+</div>
+</div>
+</div>
+</section>
+</section>
+<section id="comparing-the-two-approaches" class="level2">
+<h2 class="anchored" data-anchor-id="comparing-the-two-approaches">Comparing the two approaches</h2>
+<p>We removed unresolved species labels such as <em>Picobiliphyte sp.</em> from both tables while retaining higher ranks. This removed 188 integrated and nine BLAST species calls. ASV counts include all variants. Read percentages use the 33 environmental samples and exclude the extraction control and no-template control.</p>
+<section id="taxonomic-resolution" class="level3">
+<h3 class="anchored" data-anchor-id="taxonomic-resolution">Taxonomic resolution</h3>
+<p>A lineage can include a class but lack an explicit phylum. We therefore counted an ASV as reaching a rank if either that rank or a more specific one was available. This measures resolution without filling gaps in either taxonomy.</p>
+<div class="cell">
+<div class="cell-output-display">
+<div id="fig-coi-revisit-resolution" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-coi-revisit-resolution-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="illumina_coi_blast_lca_files/figure-html/fig-coi-revisit-resolution-1.png" class="img-fluid figure-img" width="768">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-coi-revisit-resolution-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;4: Cumulative resolution across all ASVs and environmental reads. Each point includes assignments at the indicated rank or deeper.
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<p>BLAST + LCA reached at least class level for <strong>75.5% of reads</strong>, compared with 61.8% for the integrated approach. At genus level BLAST classified more ASVs, yet the integrated approach classified more reads. At species level the integrated approach retained 1,933 assignments versus 1,002 for BLAST.</p>
+<p>A single abundant lineage helps explain the drop at family level. The integrated table assigned 39 ASVs representing 14.32% of reads to Thraustochytriaceae. The unrestricted LCA placed 38 in Thraustochytrida, but none reached the 85% threshold for order or family. ASV_1 alone contributed 1,149,064 reads at 83.99% identity.</p>
+</section>
+<section id="agreement-among-shared-assignments" class="level3">
+<h3 class="anchored" data-anchor-id="agreement-among-shared-assignments">Agreement among shared assignments</h3>
+<p>We compared only ASVs with an explicit assignment from both methods at the same rank. We used NCBI TaxIDs to reconcile synonyms. Where a TaxID remained unresolved, we recorded identical standardised names separately. We also distinguished an ancestor and its descendant from an exact match. For example, the NCBI lineage links Labyrinthulomycetes with Bigyra and Ochrophyta with Bacillariophyta.</p>
+<div class="cell">
+<div class="cell-output-display">
+<div id="fig-coi-revisit-agreement" class="quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-fig figure">
+<div aria-describedby="fig-coi-revisit-agreement-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<img src="illumina_coi_blast_lca_files/figure-html/fig-coi-revisit-agreement-1.png" class="img-fluid figure-img" width="768">
+</div>
+<figcaption class="quarto-float-caption-bottom quarto-float-caption quarto-float-fig" id="fig-coi-revisit-agreement-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Figure&nbsp;5: Agreement among jointly assigned ASVs and their reads. Each colour adds a distinct category. The final segment includes incompatible assignments and unresolved comparisons.
+</figcaption>
+</figure>
+</div>
+</div>
+</div>
+<div class="cell">
+<div id="tbl-coi-revisit-compatibility" class="cell quarto-float quarto-figure quarto-figure-center anchored">
+<figure class="quarto-float quarto-float-tbl figure">
+<figcaption class="quarto-float-caption-top quarto-float-caption quarto-float-tbl" id="tbl-coi-revisit-compatibility-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+Table&nbsp;2: Compatibility includes matching TaxIDs, matching names where IDs were unresolved, and ancestor–descendant relationships. The denominator changes at each rank.
+</figcaption>
+<div aria-describedby="tbl-coi-revisit-compatibility-caption-0ceaefa1-69ba-4598-a22c-09a6ac19f8ca">
+<div class="cell-output-display">
+<table class="do-not-create-environment cell caption-top table table-sm table-striped small">
+<thead>
+<tr class="header">
+<th style="text-align: left;">Rank</th>
+<th style="text-align: right;">Shared ASVs</th>
+<th style="text-align: right;">Compatible ASVs</th>
+<th style="text-align: right;">Compatible reads</th>
+</tr>
+</thead>
+<tbody>
+<tr class="odd">
+<td style="text-align: left;">Phylum</td>
+<td style="text-align: right;">4,478</td>
+<td style="text-align: right;">81.2%</td>
+<td style="text-align: right;">83.2%</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Class</td>
+<td style="text-align: right;">3,664</td>
+<td style="text-align: right;">81.7%</td>
+<td style="text-align: right;">82.4%</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">Order</td>
+<td style="text-align: right;">2,493</td>
+<td style="text-align: right;">87.4%</td>
+<td style="text-align: right;">84.5%</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Family</td>
+<td style="text-align: right;">2,409</td>
+<td style="text-align: right;">78.8%</td>
+<td style="text-align: right;">81.4%</td>
+</tr>
+<tr class="odd">
+<td style="text-align: left;">Genus</td>
+<td style="text-align: right;">1,621</td>
+<td style="text-align: right;">94.3%</td>
+<td style="text-align: right;">87.9%</td>
+</tr>
+<tr class="even">
+<td style="text-align: left;">Species</td>
+<td style="text-align: right;">843</td>
+<td style="text-align: right;">92.2%</td>
+<td style="text-align: right;">87.9%</td>
+</tr>
+</tbody>
+</table>
+</div>
+</div>
+</figure>
+</div>
+</div>
+<p>Compatibility exceeded 90% at genus and species levels among shared ASVs. The comparison covers only <strong>843 shared species assignments</strong>. Some discrepancies crossed major groups, including ASVs classified as diatoms by the integrated approach and molluscs by BLAST. We retained these disagreements for review.</p>
+<div class="callout callout-style-default callout-tip callout-titled">
+<div class="callout-header d-flex align-content-center">
+<div class="callout-icon-container">
+<i class="callout-icon"></i>
+</div>
+<div class="callout-title-container flex-fill">
+<span class="screen-reader-only">Tip</span>Implications for the Illumina–Nanopore comparison
+</div>
+</div>
+<div class="callout-body-container callout-body">
+<p>We retained the integrated taxonomy for the existing platform comparison. It provided greater species-level coverage, and applying the revised pipeline only to Illumina would introduce a methodological difference between platforms.</p>
+<p>The broader search explains part of the original assignment gap, particularly bacterial co-amplification. Before changing the main workflow, we would evaluate the same settings on Nanopore COI sequences and test classification accuracy against independent references.</p>
+</div>
+</div>
+</section>
+</section>
+<section id="conclusion" class="level2">
+<h2 class="anchored" data-anchor-id="conclusion">Conclusion</h2>
+<p>The BLASTn + LCA approach substantially improved taxonomic coverage at higher ranks, particularly at phylum and class levels. Bacteria accounted for 68.9% and 60.7% of the additional ASV assignments at these ranks, respectively, highlighting the extent of non-target amplification by COI primers. However, eukaryotes accounted for most of the additional reads (67.9% and 78.2%, respectively), predominantly microbial eukaryotes.</p>
+<p>Both approaches showed high taxonomic compatibility at genus (94.3%) and species (92.2%) levels among jointly classified ASVs, although the integrated targeted approach retained greater species-level resolution.</p>
+<p>Overall, BLASTn + LCA provides a valuable complementary approach for characterising previously unassigned diversity, identifying non-target amplification and assessing the taxonomic breadth captured by COI metabarcoding. The integrated targeted approach was therefore retained for the Illumina–Nanopore comparison, pending equivalent evaluation of the BLASTn + LCA pipeline on Nanopore data.</p>
+
+
+</section>
+
+</main> <!-- /main -->
+<script id="quarto-html-after-body" type="application/javascript">
+  window.document.addEventListener("DOMContentLoaded", function (event) {
+    const icon = "";
+    const anchorJS = new window.AnchorJS();
+    anchorJS.options = {
+      placement: 'right',
+      icon: icon
+    };
+    anchorJS.add('.anchored');
+    const isCodeAnnotation = (el) => {
+      for (const clz of el.classList) {
+        if (clz.startsWith('code-annotation-')) {                     
+          return true;
+        }
+      }
+      return false;
+    }
+    const onCopySuccess = function(e) {
+      // button target
+      const button = e.trigger;
+      // don't keep focus
+      button.blur();
+      // flash "checked"
+      button.classList.add('code-copy-button-checked');
+      var currentTitle = button.getAttribute("title");
+      button.setAttribute("title", "Copied!");
+      let tooltip;
+      if (window.bootstrap) {
+        button.setAttribute("data-bs-toggle", "tooltip");
+        button.setAttribute("data-bs-placement", "left");
+        button.setAttribute("data-bs-title", "Copied!");
+        tooltip = new bootstrap.Tooltip(button, 
+          { trigger: "manual", 
+            customClass: "code-copy-button-tooltip",
+            offset: [0, -8]});
+        tooltip.show();    
+      }
+      setTimeout(function() {
+        if (tooltip) {
+          tooltip.hide();
+          button.removeAttribute("data-bs-title");
+          button.removeAttribute("data-bs-toggle");
+          button.removeAttribute("data-bs-placement");
+        }
+        button.setAttribute("title", currentTitle);
+        button.classList.remove('code-copy-button-checked');
+      }, 1000);
+      // clear code selection
+      e.clearSelection();
+    }
+    const getTextToCopy = function(trigger) {
+      const outerScaffold = trigger.parentElement.cloneNode(true);
+      const codeEl = outerScaffold.querySelector('code');
+      for (const childEl of codeEl.children) {
+        if (isCodeAnnotation(childEl)) {
+          childEl.remove();
+        }
+      }
+      return codeEl.innerText;
+    }
+    const clipboard = new window.ClipboardJS('.code-copy-button:not([data-in-quarto-modal])', {
+      text: getTextToCopy
+    });
+    clipboard.on('success', onCopySuccess);
+    if (window.document.getElementById('quarto-embedded-source-code-modal')) {
+      const clipboardModal = new window.ClipboardJS('.code-copy-button[data-in-quarto-modal]', {
+        text: getTextToCopy,
+        container: window.document.getElementById('quarto-embedded-source-code-modal')
+      });
+      clipboardModal.on('success', onCopySuccess);
+    }
+      var localhostRegex = new RegExp(/^(?:http|https):\/\/localhost\:?[0-9]*\//);
+      var mailtoRegex = new RegExp(/^mailto:/);
+        var filterRegex = new RegExp('/' + window.location.host + '/');
+      var isInternal = (href) => {
+          return filterRegex.test(href) || localhostRegex.test(href) || mailtoRegex.test(href);
+      }
+      // Inspect non-navigation links and adorn them if external
+     var links = window.document.querySelectorAll('a[href]:not(.nav-link):not(.navbar-brand):not(.toc-action):not(.sidebar-link):not(.sidebar-item-toggle):not(.pagination-link):not(.no-external):not([aria-hidden]):not(.dropdown-item):not(.quarto-navigation-tool):not(.about-link)');
+      for (var i=0; i<links.length; i++) {
+        const link = links[i];
+        if (!isInternal(link.href)) {
+          // undo the damage that might have been done by quarto-nav.js in the case of
+          // links that we want to consider external
+          if (link.dataset.originalHref !== undefined) {
+            link.href = link.dataset.originalHref;
+          }
+        }
+      }
+    function tippyHover(el, contentFn, onTriggerFn, onUntriggerFn) {
+      const config = {
+        allowHTML: true,
+        maxWidth: 500,
+        delay: 100,
+        arrow: false,
+        appendTo: function(el) {
+            return el.parentElement;
+        },
+        interactive: true,
+        interactiveBorder: 10,
+        theme: 'quarto',
+        placement: 'bottom-start',
+      };
+      if (contentFn) {
+        config.content = contentFn;
+      }
+      if (onTriggerFn) {
+        config.onTrigger = onTriggerFn;
+      }
+      if (onUntriggerFn) {
+        config.onUntrigger = onUntriggerFn;
+      }
+      window.tippy(el, config); 
+    }
+    const noterefs = window.document.querySelectorAll('a[role="doc-noteref"]');
+    for (var i=0; i<noterefs.length; i++) {
+      const ref = noterefs[i];
+      tippyHover(ref, function() {
+        // use id or data attribute instead here
+        let href = ref.getAttribute('data-footnote-href') || ref.getAttribute('href');
+        try { href = new URL(href).hash; } catch {}
+        const id = href.replace(/^#\/?/, "");
+        const note = window.document.getElementById(id);
+        if (note) {
+          return note.innerHTML;
+        } else {
+          return "";
+        }
+      });
+    }
+    const xrefs = window.document.querySelectorAll('a.quarto-xref');
+    const processXRef = (id, note) => {
+      // Strip column container classes
+      const stripColumnClz = (el) => {
+        el.classList.remove("page-full", "page-columns");
+        if (el.children) {
+          for (const child of el.children) {
+            stripColumnClz(child);
+          }
+        }
+      }
+      stripColumnClz(note)
+      if (id === null || id.startsWith('sec-')) {
+        // Special case sections, only their first couple elements
+        const container = document.createElement("div");
+        if (note.children && note.children.length > 2) {
+          container.appendChild(note.children[0].cloneNode(true));
+          for (let i = 1; i < note.children.length; i++) {
+            const child = note.children[i];
+            if (child.tagName === "P" && child.innerText === "") {
+              continue;
+            } else {
+              container.appendChild(child.cloneNode(true));
+              break;
+            }
+          }
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(container);
+          }
+          return container.innerHTML
+        } else {
+          if (window.Quarto?.typesetMath) {
+            window.Quarto.typesetMath(note);
+          }
+          return note.innerHTML;
+        }
+      } else {
+        // Remove any anchor links if they are present
+        const anchorLink = note.querySelector('a.anchorjs-link');
+        if (anchorLink) {
+          anchorLink.remove();
+        }
+        if (window.Quarto?.typesetMath) {
+          window.Quarto.typesetMath(note);
+        }
+        if (note.classList.contains("callout")) {
+          return note.outerHTML;
+        } else {
+          return note.innerHTML;
+        }
+      }
+    }
+    for (var i=0; i<xrefs.length; i++) {
+      const xref = xrefs[i];
+      tippyHover(xref, undefined, function(instance) {
+        instance.disable();
+        let url = xref.getAttribute('href');
+        let hash = undefined; 
+        if (url.startsWith('#')) {
+          hash = url;
+        } else {
+          try { hash = new URL(url).hash; } catch {}
+        }
+        if (hash) {
+          const id = hash.replace(/^#\/?/, "");
+          const note = window.document.getElementById(id);
+          if (note !== null) {
+            try {
+              const html = processXRef(id, note.cloneNode(true));
+              instance.setContent(html);
+            } finally {
+              instance.enable();
+              instance.show();
+            }
+          } else {
+            // See if we can fetch this
+            fetch(url.split('#')[0])
+            .then(res => res.text())
+            .then(html => {
+              const parser = new DOMParser();
+              const htmlDoc = parser.parseFromString(html, "text/html");
+              const note = htmlDoc.getElementById(id);
+              if (note !== null) {
+                const html = processXRef(id, note);
+                instance.setContent(html);
+              } 
+            }).finally(() => {
+              instance.enable();
+              instance.show();
+            });
+          }
+        } else {
+          // See if we can fetch a full url (with no hash to target)
+          // This is a special case and we should probably do some content thinning / targeting
+          fetch(url)
+          .then(res => res.text())
+          .then(html => {
+            const parser = new DOMParser();
+            const htmlDoc = parser.parseFromString(html, "text/html");
+            const note = htmlDoc.querySelector('main.content');
+            if (note !== null) {
+              // This should only happen for chapter cross references
+              // (since there is no id in the URL)
+              // remove the first header
+              if (note.children.length > 0 && note.children[0].tagName === "HEADER") {
+                note.children[0].remove();
+              }
+              const html = processXRef(null, note);
+              instance.setContent(html);
+            } 
+          }).finally(() => {
+            instance.enable();
+            instance.show();
+          });
+        }
+      }, function(instance) {
+      });
+    }
+        let selectedAnnoteEl;
+        const selectorForAnnotation = ( cell, annotation) => {
+          let cellAttr = 'data-code-cell="' + cell + '"';
+          let lineAttr = 'data-code-annotation="' +  annotation + '"';
+          const selector = 'span[' + cellAttr + '][' + lineAttr + ']';
+          return selector;
+        }
+        const selectCodeLines = (annoteEl) => {
+          const doc = window.document;
+          const targetCell = annoteEl.getAttribute("data-target-cell");
+          const targetAnnotation = annoteEl.getAttribute("data-target-annotation");
+          const annoteSpan = window.document.querySelector(selectorForAnnotation(targetCell, targetAnnotation));
+          const lines = annoteSpan.getAttribute("data-code-lines").split(",");
+          const lineIds = lines.map((line) => {
+            return targetCell + "-" + line;
+          })
+          let top = null;
+          let height = null;
+          let parent = null;
+          if (lineIds.length > 0) {
+              //compute the position of the single el (top and bottom and make a div)
+              const el = window.document.getElementById(lineIds[0]);
+              top = el.offsetTop;
+              height = el.offsetHeight;
+              parent = el.parentElement.parentElement;
+            if (lineIds.length > 1) {
+              const lastEl = window.document.getElementById(lineIds[lineIds.length - 1]);
+              const bottom = lastEl.offsetTop + lastEl.offsetHeight;
+              height = bottom - top;
+            }
+            if (top !== null && height !== null && parent !== null) {
+              // cook up a div (if necessary) and position it 
+              let div = window.document.getElementById("code-annotation-line-highlight");
+              if (div === null) {
+                div = window.document.createElement("div");
+                div.setAttribute("id", "code-annotation-line-highlight");
+                div.style.position = 'absolute';
+                parent.appendChild(div);
+              }
+              div.style.top = top - 2 + "px";
+              div.style.height = height + 4 + "px";
+              div.style.left = 0;
+              let gutterDiv = window.document.getElementById("code-annotation-line-highlight-gutter");
+              if (gutterDiv === null) {
+                gutterDiv = window.document.createElement("div");
+                gutterDiv.setAttribute("id", "code-annotation-line-highlight-gutter");
+                gutterDiv.style.position = 'absolute';
+                const codeCell = window.document.getElementById(targetCell);
+                const gutter = codeCell.querySelector('.code-annotation-gutter');
+                gutter.appendChild(gutterDiv);
+              }
+              gutterDiv.style.top = top - 2 + "px";
+              gutterDiv.style.height = height + 4 + "px";
+            }
+            selectedAnnoteEl = annoteEl;
+          }
+        };
+        const unselectCodeLines = () => {
+          const elementsIds = ["code-annotation-line-highlight", "code-annotation-line-highlight-gutter"];
+          elementsIds.forEach((elId) => {
+            const div = window.document.getElementById(elId);
+            if (div) {
+              div.remove();
+            }
+          });
+          selectedAnnoteEl = undefined;
+        };
+          // Handle positioning of the toggle
+      window.addEventListener(
+        "resize",
+        throttle(() => {
+          elRect = undefined;
+          if (selectedAnnoteEl) {
+            selectCodeLines(selectedAnnoteEl);
+          }
+        }, 10)
+      );
+      function throttle(fn, ms) {
+      let throttle = false;
+      let timer;
+        return (...args) => {
+          if(!throttle) { // first call gets through
+              fn.apply(this, args);
+              throttle = true;
+          } else { // all the others get throttled
+              if(timer) clearTimeout(timer); // cancel #2
+              timer = setTimeout(() => {
+                fn.apply(this, args);
+                timer = throttle = false;
+              }, ms);
+          }
+        };
+      }
+        // Attach click handler to the DT
+        const annoteDls = window.document.querySelectorAll('dt[data-target-cell]');
+        for (const annoteDlNode of annoteDls) {
+          annoteDlNode.addEventListener('click', (event) => {
+            const clickedEl = event.target;
+            if (clickedEl !== selectedAnnoteEl) {
+              unselectCodeLines();
+              const activeEl = window.document.querySelector('dt[data-target-cell].code-annotation-active');
+              if (activeEl) {
+                activeEl.classList.remove('code-annotation-active');
+              }
+              selectCodeLines(clickedEl);
+              clickedEl.classList.add('code-annotation-active');
+            } else {
+              // Unselect the line
+              unselectCodeLines();
+              clickedEl.classList.remove('code-annotation-active');
+            }
+          });
+        }
+    const findCites = (el) => {
+      const parentEl = el.parentElement;
+      if (parentEl) {
+        const cites = parentEl.dataset.cites;
+        if (cites) {
+          return {
+            el,
+            cites: cites.split(' ')
+          };
+        } else {
+          return findCites(el.parentElement)
+        }
+      } else {
+        return undefined;
+      }
+    };
+    var bibliorefs = window.document.querySelectorAll('a[role="doc-biblioref"]');
+    for (var i=0; i<bibliorefs.length; i++) {
+      const ref = bibliorefs[i];
+      const citeInfo = findCites(ref);
+      if (citeInfo) {
+        tippyHover(citeInfo.el, function() {
+          var popup = window.document.createElement('div');
+          citeInfo.cites.forEach(function(cite) {
+            var citeDiv = window.document.createElement('div');
+            citeDiv.classList.add('hanging-indent');
+            citeDiv.classList.add('csl-entry');
+            var biblioDiv = window.document.getElementById('ref-' + cite);
+            if (biblioDiv) {
+              citeDiv.innerHTML = biblioDiv.innerHTML;
+            }
+            popup.appendChild(citeDiv);
+          });
+          return popup.innerHTML;
+        });
+      }
+    }
+  });
+  </script>
+</div> <!-- /content -->
+
+
+
+
+</body></html>

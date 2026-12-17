@@ -102,6 +102,9 @@ Read counts per OTU were aggregated across all 33 samples and two controls to ge
 
 **Code**:
 
+<details>
+<summary>Show Bash workflow</summary>
+
 ```bash
 mamba activate ont
 
@@ -152,6 +155,8 @@ bash scripts/map_all_samples.sh "${MARKER}"
 python scripts/build_otu_table.py "${MARKER}"
 ```
 
+</details>
+
 **Outputs:** `otu_table.tsv`, `otu_representatives_final.fasta` and `mapping_qc.tsv`.
 
 ::: {.callout-note}
@@ -172,18 +177,35 @@ The OTU count table (otu_table.tsv) and representative sequences (otu_representa
 | Total assigned reads | 4,340,358 | 5,425,992 | 8,807,835 | 4,937,248 | 15,322,217 |
 | Samples and controls | 35 | 35 | 35 | 35 | 35 |
 
-::: {.callout-note}
-## Additional analysis: COI taxonomic assignment
+: {tbl-colwidths="[30,14,14,14,14,14]"}
 
-A detailed comparison of COI taxonomic assignments using eKOI, MZG and MIDORI2-VSEARCH, including taxonomic coverage, database agreement and final taxonomy integration, is available in the [**supplementary COI taxonomy report**](nanopore_coi_taxonomy.qmd).
+::: {.callout-note}
+## Additional analyses: Marker-specific taxonomic assignment
+
+Detailed investigations of taxonomic assignment strategies, reference database coverage, database agreement and taxonomy integration are available in the following supplementary reports:
+
+- [**COI taxonomy report**](nanopore_coi_taxonomy.qmd): Comparison of taxonomic assignments using eKOI, MZG and MIDORI2-VSEARCH.
+- [**ITS taxonomy report**](nanopore_its_taxonomy.qmd): Evaluation of alternative taxonomic assignment strategies using UNITE and EUKARYOME reference databases.
+
+These analyses aim to improve taxonomic resolution and classification coverage for downstream biodiversity analyses.
 :::
 
 # 📦 Building the phyloseq objects
 
-```{r making_ps_objects_ont}
+The ITS input `data/nanopore/ITS/taxa.rds` must contain the reviewed final taxonomy from the ITS supplementary report. The original input paths are retained so existing project files remain compatible.
 
+```{r making_ps_objects_ont}
+#| cache: false
+#| output: false
 library(phyloseq)
 library(Biostrings)
+
+# Identify missing or unassigned taxonomy
+is_unassigned <- function(x) {
+  is.na(x) |
+    tolower(trimws(as.character(x))) %in%
+    c("", "na", "unclassified", "unassigned", "unknown")
+}
 
 markers <- c("16S", "18S", "COI", "ITS", "rbcL")
 
@@ -207,9 +229,9 @@ otu <- as.matrix(readRDS(file.path(base, "otu.rds")))
     "taxa.rds"
   }
 
-  taxa <- as.matrix(
-    readRDS(file.path(base, tax_file))
-  )
+  tax_path <- file.path(base, tax_file)
+  taxa <- as.matrix(readRDS(tax_path))
+  cat(m, "taxonomy:", tax_path, "\n")
 
   # ----------------------------
   # 3. Representative sequences
@@ -226,6 +248,7 @@ otu <- as.matrix(readRDS(file.path(base, "otu.rds")))
   stopifnot(
     !anyDuplicated(rownames(otu)),
     !anyDuplicated(names(seqs)),
+    !anyDuplicated(rownames(taxa)),
     setequal(rownames(otu), names(seqs))
   )
 
@@ -272,6 +295,11 @@ otu <- as.matrix(readRDS(file.path(base, "otu.rds")))
     )
   }
 
+  # Harmonise PR2 taxonomy
+  if (m == "18S") {
+    colnames(taxa)[colnames(taxa) == "Division"] <- "Phylum"
+  }
+
   # Diat.barcode 16.3 reference database
   if (m == "rbcL" && ncol(taxa) == 10) {
     colnames(taxa) <- c(
@@ -280,6 +308,63 @@ otu <- as.matrix(readRDS(file.path(base, "otu.rds")))
       "Order", "Family", "Genus", "Species"
     )
   }
+
+  # Reconstruct missing rbcL phylum assignments
+  if (m == "rbcL") {
+
+    diatom_classes <- c(
+      "Bacillariophyceae",
+      "Biddulphiophyceae",
+      "Coscinodiscophyceae",
+      "Fragilariophyceae",
+      "Leptocylindrophyceae",
+      "Melosirophyceae",
+      "Plagiogrammaphyceae",
+      "Striatellaphyceae",
+      "Thalassiosirophyceae"
+    )
+
+    diatom_families <- c(
+      "Lauderiaceae",
+      "Heliopeltaceae",
+      "Skeletonemataceae",
+      "Asterolampraceae",
+      "Triceratiaceae",
+      "Stephanodiscaceae",
+      "Entomoneidaceae"
+    )
+
+    # Identify missing phylum assignments
+    missing_phylum <- is_unassigned(taxa[, "Phylum"])
+
+    # Identify diatoms using lower taxonomic ranks
+    is_diatom <- 
+      trimws(taxa[, "Class"]) %in% diatom_classes |
+      trimws(taxa[, "Family"]) %in% diatom_families
+
+    # Reconstruct phylum where supported
+    reconstructed <- missing_phylum & is_diatom
+
+    taxa[reconstructed, "Phylum"] <- "Bacillariophyta"
+
+    cat(
+      "rbcL: phylum reconstructed for",
+      sum(reconstructed), "OTUs\n"
+    )
+  }
+
+  # Standardise taxonomic ranks across markers
+  ranks_to_keep <- c(
+    "Phylum", "Class", "Order", "Family", "Genus", "Species"
+  )
+
+  stopifnot(all(ranks_to_keep %in% colnames(taxa)))
+
+  taxa <- taxa[, ranks_to_keep, drop = FALSE]
+
+  # Standardise every marker before constructing its phyloseq object
+  taxa[] <- trimws(taxa)
+  taxa[is_unassigned(taxa)] <- NA_character_
 
   # ----------------------------
   # 6. Sample metadata
@@ -322,34 +407,20 @@ otu <- as.matrix(readRDS(file.path(base, "otu.rds")))
   )
 }
 
-# Harmonise PR2 taxonomy with other reference databases
-colnames(tax_table(ps_18S))[
-  rank_names(ps_18S) == "Division"
-] <- "Phylum"
 
-# Standardise taxonomic ranks across all six markers
-ranks_to_keep <- c(
-  "Phylum", "Class", "Order", "Family", "Genus", "Species"
-)
-
+# Verify that no string-valued unassigned labels remain
 for (m in markers) {
-
-  ps <- get(paste0("ps_", m))
-
-  # Check that all required taxonomic ranks are present
-  stopifnot(all(ranks_to_keep %in% rank_names(ps)))
-
-  # Retain only the selected taxonomic ranks
-  tax_table(ps) <- tax_table(
-    as(tax_table(ps), "matrix")[, ranks_to_keep, drop = FALSE]
-  )
-
-  # Update the phyloseq object
-  assign(paste0("ps_", m), ps)
+  tax <- as(tax_table(get(paste0("ps_", m))), "matrix")
+  stopifnot(!any(is_unassigned(tax) & !is.na(tax)))
 }
+
+cat("rbcL phylum assignments before abundance filtering:\n")
+print(table(tax_table(ps_rbcL)[, "Phylum"], useNA = "always"))
 ```
 
 ```{r remove_zero_abundance_OTUs}
+#| cache: false
+#| output: false
 
 for (m in markers) {
 
@@ -394,7 +465,7 @@ for (m in markers) {
 
 : Summary of OTU filtering across five ONT metabarcoding markers. OTUs with zero assigned reads across all samples and controls were removed before downstream analyses. {#tbl-ont-otu-filtering}
 
-## Proportion of unassigned ASVs
+## Proportion of unassigned OTUs
 
 ```{r unclassified_OTUs}
 
@@ -407,11 +478,7 @@ unclassified_summary <- purrr::map_dfr(markers, function(m) {
   tax_df %>%
     summarise(across(
       everything(),
-      ~ sum(
-        is.na(.) |
-        trimws(as.character(.)) == "" |
-        tolower(trimws(as.character(.))) == "unclassified"
-      )
+      ~ sum(is_unassigned(.))
     )) %>%
     pivot_longer(
       everything(),
@@ -524,17 +591,25 @@ assigned_summary <- purrr::map_dfr(markers, function(m) {
 
   tibble(
     Rank = colnames(tax_df),
-    n_assigned_OTUs = sapply(tax_df, function(x) {
-      sum(
-        !is.na(x) &
-        trimws(as.character(x)) != "" &
-        !tolower(trimws(as.character(x))) %in% c("na", "unclassified")
-      )
-    }),
+    n_assigned_OTUs = vapply(tax_df, function(x) sum(!is_unassigned(x)), numeric(1)),
     Marker = m,
     total_OTUs = ntaxa(ps)
   )
 })
+
+# Ensure the two assignment summaries use complementary definitions.
+assignment_check <- assigned_summary %>%
+  mutate(Rank = as.character(Rank), Marker = as.character(Marker)) %>%
+  left_join(
+    unclassified_summary %>%
+      mutate(Rank = as.character(Rank), Marker = as.character(Marker)) %>%
+      select(Marker, Rank, n_unclassified_OTUs),
+    by = c("Marker", "Rank")
+  )
+stopifnot(all(
+  assignment_check$n_assigned_OTUs +
+    assignment_check$n_unclassified_OTUs == assignment_check$total_OTUs
+))
 
 # Keep only ranks that are actually present
 assigned_summary <- assigned_summary %>%
@@ -575,8 +650,6 @@ p_assigned_combined
 #| warning: false
 #| message: false
 
-library(microbiome)
-
 my_colors <- c(
   "#FF6666", "#8DD3C7", "#377EB8", "#4DAF4A",
   "#984EA3", "#A6D854", "#FFFF33", "#FF7F00",
@@ -596,11 +669,7 @@ plot_class_composition <- function(ps, marker, top_n = 20) {
   # 2. Replace missing Class assignments
   tax <- as(tax_table(ps), "matrix")
 
-  tax[, "Class"][
-    is.na(tax[, "Class"]) |
-    trimws(tax[, "Class"]) == "" |
-    tolower(trimws(tax[, "Class"])) %in% c("na", "unclassified")
-  ] <- "Unassigned"
+  tax[is_unassigned(tax[, "Class"]), "Class"] <- "Unassigned"
 
   tax_table(ps) <- tax_table(tax)
 
@@ -750,13 +819,7 @@ plot_class_composition(ps_COI, "COI")
 
 ## MiFish
 
-```{r}
-# #| echo: false
-# #| fig-width: 12
-# #| fig-height: 6
-# 
-# plot_class_composition(ps_MiFish, "MiFish")
-```
+Nanopore MiFish taxonomic composition is not included pending a validated Nanopore phyloseq object.
 
 ## ITS
 
@@ -780,64 +843,7 @@ plot_class_composition(ps_rbcL, "rbcL")
 
 ## Taxonomic richness across markers
 
-```{r}
-#| label: taxonomic-richness
-
-taxonomic_richness <- purrr::map_dfr(markers, function(m) {
-
-  ps <- get(paste0("ps_", m))
-
-  # Keep biological samples and observed ASVs only
-  ps <- subset_samples(ps, SampleType == "Biological")
-  ps <- prune_taxa(taxa_sums(ps) > 0, ps)
-
-  tax_df <- as.data.frame(as(tax_table(ps), "matrix"))
-
-  # Remove missing and unclassified assignments
-  clean_taxa <- function(x) {
-    x <- trimws(as.character(x))
-    x[tolower(x) %in% c("", "na", "unclassified")] <- NA
-    x
-  }
-
-  genus <- clean_taxa(tax_df$Genus)
-  species <- clean_taxa(tax_df$Species)
-
-  tibble(
-    Marker = m,
-    Total_ASVs = ntaxa(ps),
-    Genus_assigned_ASVs = sum(!is.na(genus)),
-    Genus_assigned_pct = 100 * sum(!is.na(genus)) / ntaxa(ps),
-    Unique_genera = n_distinct(genus, na.rm = TRUE),
-    Species_assigned_ASVs = sum(!is.na(species)),
-    Unique_species = n_distinct(
-      paste(genus, species)[!is.na(species) & !is.na(genus)]
-    )
-  )
-})
-
-taxonomic_richness %>%
-  DT::datatable(
-    rownames = FALSE,
-    colnames = c(
-      "Marker",
-      "Total ASVs",
-      "Genus-assigned ASVs",
-      "Genus assigned (%)",
-      "Unique genera",
-      "Species-assigned ASVs",
-      "Unique species"
-    ),
-    class = "compact stripe hover",
-    options = list(
-      paging = FALSE,
-      searching = FALSE,
-      info = FALSE,
-      scrollX = TRUE
-    )
-  ) %>%
-  DT::formatRound("Genus_assigned_pct", digits = 2)
-```
+Richness summaries include biological samples only. Unique species are counted only when both genus and species are available; species assignment counts include all non-missing species labels.
 
 ```{r}
 #| label: taxonomic-richness-ont
@@ -852,21 +858,18 @@ taxonomic_richness <- purrr::map_dfr(markers, function(m) {
 
   tax_df <- as.data.frame(as(tax_table(ps), "matrix"))
 
-  # Remove missing and unclassified assignments
-  clean_taxa <- function(x) {
-    x <- trimws(as.character(x))
-    x[tolower(x) %in% c("", "na", "unclassified")] <- NA_character_
-    x
-  }
+  genus <- trimws(as.character(tax_df$Genus))
+  species <- trimws(gsub("_", " ", as.character(tax_df$Species)))
+  genus[is_unassigned(genus)] <- NA_character_
+  species[is_unassigned(species)] <- NA_character_
 
-  genus <- clean_taxa(tax_df$Genus)
-  species <- clean_taxa(tax_df$Species)
-
-  # Unique species, retaining genus where available
-  species_names <- ifelse(
-    !is.na(genus),
-    paste(genus, species),
-    species
+  # Harmonise species epithets and binomials without changing taxonomy.
+  species_ok <- !is.na(genus) & !is.na(species)
+  species_names <- species[species_ok]
+  genus_prefix <- paste0(genus[species_ok], " ")
+  needs_prefix <- !startsWith(species_names, genus_prefix)
+  species_names[needs_prefix] <- paste0(
+    genus_prefix[needs_prefix], species_names[needs_prefix]
   )
 
   tibble(
@@ -876,9 +879,7 @@ taxonomic_richness <- purrr::map_dfr(markers, function(m) {
     Genus_assigned_pct = 100 * sum(!is.na(genus)) / ntaxa(ps),
     Unique_genera = n_distinct(genus, na.rm = TRUE),
     Species_assigned_OTUs = sum(!is.na(species)),
-    Unique_species = n_distinct(
-      species_names[!is.na(species)]
-    )
+    Unique_species = n_distinct(species_names)
   )
 })
 
@@ -941,19 +942,29 @@ ggplot(
 
 ## Export phyloseq objects
 
+::: {.callout-warning}
+MiFish is included in the exported list only as an Illumina placeholder for compatibility with existing downstream code. It must not be interpreted as independent Nanopore data or used for platform comparisons. Render the Illumina report first to update that placeholder.
+:::
+
 ```{r}
 #| label: export-nanopore-phyloseq
 #| cache: false
 
 markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL")
 
-# load the Illumina ps_MiFish for now (later we can load the rigth one)
-ps_MiFish <- readRDS("data/Illumina/ps_MiFish.rds")
+# Explicit placeholder from the current Illumina export, not Nanopore data.
+illumina_export <- "data/illumina/phyloseq_objects.rds"
+if (!file.exists(illumina_export)) {
+  stop("Render illumina_short.qmd first to create ", illumina_export)
+}
+ps_MiFish <- readRDS(illumina_export)[["MiFish"]]
+stopifnot(inherits(ps_MiFish, "phyloseq"))
 
 ps_nanopore <- setNames(
   lapply(markers, function(m) get(paste0("ps_", m))),
   markers
 )
 
+attr(ps_nanopore, "placeholder_markers") <- "MiFish"
 saveRDS(ps_nanopore, "data/nanopore/phyloseq_objects.rds")
 ```

@@ -1,0 +1,848 @@
+---
+title: "Unified taxonomic assignment: BLASTn–LCA"
+toc: true
+toc-depth: 2
+execute:
+  echo: false
+  warning: false
+  message: false
+---
+
+```{r}
+#| label: setup-blast-lca
+#| include: false
+library(ggplot2)
+
+# Observed summary counts from the MiFish pilot, December 2026.
+# Embedded here so the page can render without the large HPC BLAST/TSV files.
+# Update these tables if the underlying analyses are repeated.
+n_reads <- 5484L
+n_matched <- 4921L
+
+alignment <- data.frame(
+  identity = factor(c("<90%", "<90%", "≥90%", "≥90%"),
+                    levels = c("<90%", "≥90%")),
+  coverage = factor(c("<90%", "≥90%", "<90%", "≥90%"),
+                    levels = c("<90%", "≥90%")),
+  reads = c(134, 899, 1664, 2224)
+)
+alignment$label <- sprintf("%s\n(%.1f%%)",
+                            format(alignment$reads, big.mark = ",", trim = TRUE),
+                            100 * alignment$reads / n_matched)
+
+methods <- c("Strict", "Filtered", "Informative")
+mode_counts <- data.frame(
+  method = factor(rep(methods, each = 3), levels = methods),
+  domain = factor(rep(c("Bacteria", "Eukaryota", "No domain"), 3),
+                  levels = c("No domain", "Bacteria", "Eukaryota")),
+  reads = c(271, 1616, 3597, 482, 1617, 3385, 482, 1617, 3385)
+)
+rank_counts <- data.frame(
+  method = factor(rep(methods, each = 3), levels = methods),
+  rank = factor(rep(c("Species", "Genus", "Domain"), 3),
+                levels = c("Species", "Genus", "Domain")),
+  reads = c(1305, 69, 40, 1462, 69, 90, 1187, 99, 327)
+)
+
+windows <- c(0, 1, 2, 5)
+window_counts <- data.frame(
+  window = rep(windows, 4),
+  metric = rep(c("Known domain", "Species-rank LCA", "Provisional: truncated",
+                 "Cellular organisms"), each = 4),
+  reads = c(2192, 2161, 2099, 1904, 1567, 1550, 1187, 1060,
+            271, 342, 542, 713, 100, 132, 197, 393)
+)
+fish_counts <- data.frame(
+  window = rep(windows, 4),
+  taxon = rep(c("Sprattus sprattus", "Clupeinae", "Clupea harengus",
+                "Salmo salar"), each = 4),
+  reads = c(272, 270, 6, NA, 54, 57, 332, 377,
+            50, 49, 27, NA, 90, 90, 88, 39)
+)
+
+# Sensitivity to identity and coverage
+sensitivity <- data.frame(
+  identity = rep(c(85, 90, 95, 97, 99), each = 3),
+  coverage = rep(c(80, 90, 95), 5),
+  Fish = c(
+    699, 693, 686,
+    684, 678, 671,
+    576, 564, 558,
+    477, 461, 458,
+    271, 262, 261
+  ),
+  Bacteria = c(
+    1752, 1299, 1229,
+    974, 529, 483,
+    587, 339, 308,
+    420, 261, 233,
+    223, 150, 127
+  )
+)
+
+sensitivity_long <- rbind(
+  transform(sensitivity, group = "Fish", reads = Fish),
+  transform(sensitivity, group = "Bacteria", reads = Bacteria)
+)
+
+# Read-level comparison with Mitohelper at 95% coverage
+mitohelper_overlap <- data.frame(
+  identity = c(85, 90, 95, 97, 99),
+  shared = c(528, 528, 528, 453, 259),
+  lca_only = c(158, 143, 30, 5, 2),
+  mitohelper_only = c(2, 2, 2, 77, 271)
+)
+
+mitohelper_overlap$jaccard <- with(
+  mitohelper_overlap,
+  shared / (shared + lca_only + mitohelper_only)
+)
+
+overlap_long <- rbind(
+  transform(mitohelper_overlap,
+            group = "Shared", reads = shared),
+  transform(mitohelper_overlap,
+            group = "BLAST–LCA only", reads = lca_only),
+  transform(mitohelper_overlap,
+            group = "Mitohelper only", reads = mitohelper_only)
+)
+
+overlap_long$group <- factor(
+  overlap_long$group,
+  levels = c("Mitohelper only", "BLAST–LCA only", "Shared")
+)
+
+# Shared visual style
+pal <- c(teal = "#147D80", blue = "#416B98", amber = "#C58A34", grey = "#D6DDE3",
+         dark = "#36495B")
+report_theme <- theme_minimal(base_size = 12) +
+  theme(panel.grid.minor = element_blank(), panel.grid.major.x = element_blank(),
+        legend.position = "bottom", legend.title = element_blank(),
+        plot.title.position = "plot", axis.title = element_text(colour = "#36495B"))
+
+stopifnot(sum(alignment$reads) == n_matched,
+          all(tapply(mode_counts$reads, mode_counts$method, sum) == n_reads))
+```
+
+## Why a unified approach?
+
+The six markers (16S, 18S, COI, MiFish, rbcL and ITS) are currently classified using different reference databases and assignment strategies. We developed a complementary BLASTn–Lowest Common Ancestor (LCA) workflow to apply the same alignment-based classification framework and NCBI taxonomic hierarchy to Illumina and Nanopore data. Rather than forcing identical thresholds across markers, the aim is a **marker-independent algorithm with marker-specific parameters**.
+
+| Unified BLAST–LCA: advantages | Limitations relative to targeted approaches |
+|:--|:--|
+| Broad taxonomic search, including non-target organisms | Variable reference quality and missing specialist references |
+| Consistent taxonomic hierarchy and assignment rules | Greater computational and storage requirements |
+| Explicit treatment of ambiguous matches | Resolution depends on the marker, query quality and reference coverage |
+| Reusable alignments for parameter testing | Incomplete or poorly annotated hits can reduce LCA resolution |
+
+The workflow complements rather than replaces curated marker-specific databases. Taxonomic assignment alone does not establish that a sequence originates from the intended genetic region.
+
+## Pipeline
+
+```{mermaid}
+%%| fig-width: 6
+%%| fig-align: center
+flowchart TD
+  A["Input FASTA: ASVs, OTUs or reads"] --> B["01_blastn.sh: unrestricted core_nt search"]
+  B --> C["BLAST TSV: reusable alignments"]
+  C --> D["02_lca_v1.1.py: filter hits, resolve TaxIDs and calculate LCA"]
+  D --> E["Taxonomy table and uncertainty flags"]
+  E --> F["R: biodiversity and assay specificity"]
+```
+
+The search and classification steps are independent. Assignment thresholds can be varied without rerunning BLAST, provided the original search retained the relevant hits.
+
+### BLASTn search
+
+The database is NCBI `core_nt` (17 October 2026; 131.9 million entries), searched using BLAST+ 2.16.0 on Anemone. `core_nt` is a broad nucleotide collection that omits most large eukaryotic chromosome sequences present in `nt` ([NCBI](https://blast.ncbi.nlm.nih.gov/doc/blast-help/blastdatabases.html)). LCA uses the NCBI taxonomy snapshot of 15 December 2026; both versions are kept fixed for this analysis.
+
+The more sensitive `blastn` task was selected rather than `megablast` to retain divergent matches. The initial search is deliberately permissive:
+
+| Search parameter | Value |
+|:--|:--|
+| Task / word size | `blastn` / 11 |
+| Minimum identity / HSP query coverage | 75% / 70% |
+| E-value | 1 × 10^-5^ |
+| Maximum targets / HSPs per subject | 1,000 / 1 |
+| Taxonomic restriction | None |
+
+The script takes a FASTA, an output prefix and an optional maximum target count. It records database and software metadata and runs through SLURM. The 15-column TSV is grouped by query ID, as required by the LCA script.
+
+::: {.callout-note collapse="true"}
+## Show script: `01_blastn.sh`
+
+```bash
+#!/bin/bash
+#SBATCH --job-name=blast_core_nt
+#SBATCH --cpus-per-task=32
+#SBATCH --mem=128G
+#SBATCH --time=24:00:00
+#SBATCH --output=blast_core_nt_%j.out
+#SBATCH --error=blast_core_nt_%j.err
+
+set -euo pipefail
+
+QUERY="${1:?Provide an input FASTA file}"
+OUTPUT="${2:?Provide an output prefix}"
+MAX_TARGETS="${3:-1000}"
+DB="$HOME/ote_db/core_nt/2026-10-17/core_nt"
+
+test -s "$QUERY"
+mkdir -p "$(dirname "$OUTPUT")"
+
+{
+    echo "Start: $(date -Iseconds)"
+    echo "Query: $QUERY"
+    echo "Database: $DB"
+    echo "Number of queries: $(grep -c '^>' "$QUERY")"
+    echo "Maximum target sequences: $MAX_TARGETS"
+    blastn -version
+    blastdbcmd -db "$DB" -info
+} > "${OUTPUT}.metadata.txt"
+
+blastn \
+    -task blastn \
+    -query "$QUERY" \
+    -db "$DB" \
+    -word_size 11 \
+    -evalue 1e-5 \
+    -perc_identity 75 \
+    -qcov_hsp_perc 70 \
+    -max_target_seqs "$MAX_TARGETS" \
+    -max_hsps 1 \
+    -num_threads "${SLURM_CPUS_PER_TASK:-1}" \
+    -outfmt "6 qseqid sseqid saccver pident length qlen qstart qend sstart send qcovhsp evalue bitscore staxids sscinames" \
+    -out "${OUTPUT}.tsv.tmp"
+
+mv "${OUTPUT}.tsv.tmp" "${OUTPUT}.tsv"
+echo "Completed: $(date -Iseconds)" >> "${OUTPUT}.metadata.txt"
+echo "BLAST search completed successfully."
+```
+:::
+
+### From BLAST hits to LCA
+
+Four output fields are central to the classification ([BLAST manual](https://www.ncbi.nlm.nih.gov/books/NBK279684/)):
+
+| Field | Interpretation |
+|:--|:--|
+| `pident` | Percentage of identical positions in the alignment |
+| `qcovhsp` | Percentage of the query covered by the individual alignment |
+| `bitscore` | Normalised alignment score; larger values indicate stronger alignments |
+| `staxids` | All associated reference TaxIDs, including multiple IDs for a single hit |
+
+**Identity and coverage** are applied jointly: a highly similar match covering only part of the query may not support a reliable assignment. For the MiFish pilot, both thresholds were initially set to 90%, rather than treating them as universal taxonomic cut-offs.
+
+**Bit score window.** Among eligible hits, let $S_{best}$ be the highest bit score. All eligible hits satisfying the following criterion are retained:
+
+$$S \geq S_{best}(1-W/100)$$
+
+where $W$ is the percentage window. For a best score of 300, a 1% window retains scores of at least 297, and a 2% window retains scores of at least 294. This percentage is not sequence identity.
+
+```{r}
+#| label: fig-bitscore-window
+#| fig-cap: "Illustrative score windows for six possible hits. Teal points are retained for LCA; the vertical tick marks the lowest accepted score."
+#| fig-width: 7
+#| fig-height: 3.3
+window_example <- expand.grid(score = c(270, 285, 291, 294, 297, 300),
+                              window = c(0, 1, 2, 5))
+window_example$cutoff <- 300 * (1 - window_example$window / 100)
+window_example$retained <- window_example$score >= window_example$cutoff
+window_example$window <- factor(paste0(window_example$window, "%"),
+                                 levels = c("5%", "2%", "1%", "0%"))
+cutoffs <- unique(window_example[c("window", "cutoff")])
+ggplot(window_example, aes(score, window)) +
+  geom_segment(data = cutoffs, aes(x = cutoff, xend = 300, y = window, yend = window),
+               inherit.aes = FALSE, colour = unname(pal["teal"]), linewidth = 6, alpha = .17) +
+  geom_point(aes(colour = retained), size = 3.2) +
+  geom_point(data = cutoffs, aes(x = cutoff, y = window), inherit.aes = FALSE,
+             shape = 124, size = 6, colour = unname(pal["dark"])) +
+  scale_colour_manual(values = c(`FALSE` = unname(pal["grey"]), `TRUE` = unname(pal["teal"]))) +
+  scale_x_continuous(breaks = c(270, 285, 294, 297, 300), limits = c(268, 302)) +
+  labs(x = "BLAST bit score", y = "Window") +
+  report_theme + theme(legend.position = "none", panel.grid.major.y = element_blank())
+```
+
+**Lowest Common Ancestor.** The deepest common node of the retained, resolved TaxIDs is reported ([Huson et al., 2007](https://doi.org/10.1101/gr.5969107)). Strict LCA gives equal consideration to distinct TaxIDs, not to their frequency in the reference database. Thus, two similarly scoring species can result in a genus-level assignment, and conflicting genera can result in a family-level assignment.
+
+```{mermaid}
+%%| fig-width: 6
+%%| fig-align: center
+flowchart TD
+  F["Family X: LCA if A, B and C retained"] --> G1["Genus I: LCA if A and B retained"]
+  F --> G2["Genus II"]
+  G1 --> A["Species A: 300"]
+  G1 --> B["Species B: 300"]
+  G2 --> C["Species C: 295"]
+```
+
+**Hit truncation.** A query reaching the target limit may have additional unreported hits. If the lowest reported bit score still lies within the selected window, relevant alternatives may be missing. Queries reaching the cap without eligible hits are also flagged. The diagnostic is conservative; absence of a warning does not prove the hit set is complete.
+
+| Example: best eligible score = 300, window = 2% | Lowest score at the 1,000-hit limit | Interpretation |
+|:--|--:|:--|
+| Last hit outside the window (cut-off 294) | 250 | Lower apparent risk |
+| Last hit inside the window | 297 | Potential truncation |
+| Last hit tied with the best score | 300 | Potential truncation even at 0% |
+
+### Handling incomplete taxonomy
+
+A reference labelled `uncultured organism` can pull strict LCA to the root without contributing a known biological lineage. Conversely, `uncultured bacterium` provides useful domain-level information but does not identify a biological species. Three modes were therefore implemented:
+
+| Mode | Treatment of retained, resolved TaxIDs |
+|:--|:--|
+| Strict | All valid TaxIDs |
+| Filtered | Exclude root (1) and descendants of the unclassified sequences branch (12908), including the branch itself |
+| Informative | Filtered mode plus heuristic mapping of placeholder names to an informative ancestor |
+
+For example, `uncultured organism` + `uncultured bacterium` can yield **root → uncultured bacterium → Bacteria** across the three modes. Conflicting informative lineages are retained, not resolved by majority vote. The custom name-based normalisation is an exploratory rule, not a validated nomenclatural standard. Exclusion and mapping occur after alignment/score filtering and do not alter the bit score threshold.
+
+### Reusable LCA script
+
+The Python script uses only the standard library, processes grouped hits one query at a time, resolves merged TaxIDs and flags unresolved identifiers. For selectively rerun queries, the extended results replace the original hits. It outputs one row per FASTA ID (including unassigned queries), taxonomic ranks and TaxIDs, the original strict LCA, filtering diagnostics and a JSON summary. `assigned` indicates no flagged truncation or unresolved IDs for a non-root LCA, not validated species identification; even broad cellular-root assignments can receive this status.
+
+::: {.callout-note collapse="true"}
+## Show script: `02_lca_v1.1.py` (v1.1.0)
+
+```python
+#!/usr/bin/env python3
+"""Strict and informative LCA for the ICP 15-column BLASTn outfmt 6; Python >=3.8.
+
+BLAST columns: qseqid sseqid saccver pident length qlen qstart qend
+sstart send qcovhsp evalue bitscore staxids sscinames
+Input must be grouped by qseqid, with one HSP per subject (-max_hsps 1).
+A rerun replaces ALL original hits for its input queries, even if it has no hits.
+"""
+import argparse
+import csv
+import itertools
+import json
+import math
+import re
+import sys
+from collections import Counter
+from datetime import datetime, timezone
+from functools import lru_cache
+from pathlib import Path
+
+VERSION = '1.1.0'
+RANKS = ('Domain', 'Kingdom', 'Phylum', 'Class', 'Order', 'Family', 'Genus', 'Species')
+FIELDS = ['Query', 'Search', 'Max_targets', 'N_hits', 'N_eligible_hits',
+          'Best_eligible_bitscore', 'Best_eligible_identity', 'Best_eligible_coverage',
+          'Min_retained_bitscore', 'Lowest_reported_bitscore', 'N_retained_hits',
+          'N_taxids', 'N_unresolved_taxids', 'Unresolved_taxids', 'Hit_limit_reached',
+          'Truncation_risk', 'Status', 'LCA_taxid', 'LCA_name', 'LCA_rank',
+          *RANKS, *(r + '_taxid' for r in RANKS), 'Lineage_taxids', 'LCA_mode', 'Strict_LCA_taxid', 'Strict_LCA_name',
+          'Strict_LCA_rank', 'Strict_Lineage_taxids', 'N_excluded_taxids', 'Excluded_taxids',
+          'N_normalised_taxids', 'Normalised_taxids', 'N_effective_taxids',
+          'LCA_changed_by_filtering']
+
+
+def fasta_ids(path):
+    ids = {}
+    with open(path, encoding='utf-8') as f:
+        for line in f:
+            if line.startswith('>'):
+                fields = line[1:].split()
+                if not fields:
+                    raise ValueError(f'{path}: empty FASTA header')
+                q = fields[0]
+                if q in ids:
+                    raise ValueError(f'{path}: duplicate FASTA ID {q}')
+                ids[q] = None
+    if not ids:
+        raise ValueError(f'{path}: no FASTA records')
+    return ids
+
+
+def dump_rows(path):
+    with open(path, encoding='utf-8') as f:
+        for line in f:
+            yield [x.strip() for x in line.split('\t|')]
+
+
+class Taxonomy:
+    def __init__(self, directory):
+        self.directory = Path(directory)
+        self.nodes = {int(p[0]): (int(p[1]), sys.intern(p[2]))
+                      for p in dump_rows(self.directory / 'nodes.dmp')}
+        self.merged = {int(p[0]): int(p[1])
+                       for p in dump_rows(self.directory / 'merged.dmp')}
+        self.deleted = {int(p[0]) for p in dump_rows(self.directory / 'delnodes.dmp')}
+        self.placeholders = set()
+        if self.nodes.get(1, (None,))[0] != 1:
+            raise ValueError('Missing or invalid NCBI root node (1)')
+
+    @lru_cache(maxsize=200000)
+    def resolve(self, token):
+        try:
+            t = int(token)
+        except ValueError:
+            return None
+        seen = set()
+        while t in self.merged:
+            if t in seen:
+                return None
+            seen.add(t)
+            t = self.merged[t]
+        return t if t in self.nodes and t not in self.deleted else None
+
+    @lru_cache(maxsize=200000)
+    def lineage(self, t):
+        path = []
+        seen = set()
+        while True:
+            if t in seen or t not in self.nodes:
+                raise ValueError(f'Invalid taxonomy parent chain at TaxID {t}')
+            seen.add(t)
+            path.append(t)
+            if t == 1:
+                return tuple(reversed(path))
+            t = self.nodes[t][0]
+
+    def lca(self, taxids):
+        paths = iter(self.lineage(t) for t in sorted(taxids))
+        shared = next(paths)
+        for path in paths:
+            i = 0
+            for a, b in zip(shared, path):
+                if a != b:
+                    break
+                i += 1
+            shared = shared[:i]
+            if len(shared) == 1:
+                break
+        return shared[-1], shared
+
+    def load_placeholders(self):
+        # Deliberately limited name heuristic; not a nomenclatural validator.
+        # Keep named Candidatus taxa and do not use substring tests for 'sp'.
+        generic = re.compile(r'^(uncultured|uncultivated|unclassified|unidentified|unknown|environmental)(?:\s|$)|(?:^|\s)(?:sp\.|spp\.|cf\.|aff\.)(?:\s|$)|\benvironmental samples?\b|\b(?:bacterium|archaeon|isolate)(?:\s|$)', re.I)
+        for p in dump_rows(self.directory / 'names.dmp'):
+            if p[3] == 'scientific name' and generic.search(p[1]) and not p[1].lower().startswith('candidatus '):
+                self.placeholders.add(int(p[0]))
+
+    @lru_cache(maxsize=200000)
+    def informative_ancestor(self, t):
+        path = self.lineage(t)
+        # If a named strain sits below a placeholder species, do not treat
+        # its strain name as evidence of species identity.
+        for i, node in enumerate(path):
+            if node in self.placeholders and self.nodes[node][1] in ('species', 'subspecies'):
+                path = path[:i]
+                break
+        for node in reversed(path):
+            if node not in self.placeholders:
+                return node
+        return 1
+
+    def names_for(self, needed):
+        names = {}
+        if needed:
+            for p in dump_rows(self.directory / 'names.dmp'):
+                if p[3] == 'scientific name':
+                    t = int(p[0])
+                    if t in needed:
+                        names[t] = p[1]
+        if needed - names.keys():
+            raise ValueError('Scientific names missing for TaxIDs: ' +
+                             ','.join(map(str, sorted(needed - names.keys())[:20])))
+        return names
+
+
+def blast_rows(path):
+    with open(path, encoding='utf-8') as f:
+        for lineno, line in enumerate(f, 1):
+            if not line.strip():
+                continue
+            p = line.rstrip('\r\n').split('\t')
+            if len(p) != 15:
+                raise ValueError(f'{path}:{lineno}: expected 15 tab-separated columns, got {len(p)}')
+            try:
+                identity, coverage, score = float(p[3]), float(p[10]), float(p[12])
+                if not all(math.isfinite(x) for x in (identity, coverage, score)):
+                    raise ValueError('non-finite alignment metric')
+                if not (0 <= identity <= 100 and 0 <= coverage <= 100 and score > 0):
+                    raise ValueError('invalid alignment metric')
+            except ValueError as e:
+                raise ValueError(f'{path}:{lineno}: {e}') from e
+            yield p[0], (identity, coverage, score, p[13])
+
+
+def blank(query, source, cap, mode):
+    return dict(Query=query, Search=source, Max_targets=cap, N_hits=0,
+                N_eligible_hits=0, N_retained_hits=0, N_taxids=0,
+                N_unresolved_taxids=0, Hit_limit_reached=0,
+                Truncation_risk=0, Status='no_hits', LCA_mode=mode,
+                N_excluded_taxids=0, N_normalised_taxids=0, N_effective_taxids=0,
+                LCA_changed_by_filtering=0)
+
+
+def classify(query, rows, source, cap, args, tax):
+    r = blank(query, source, cap, args.lca_mode)
+    n = len(rows)
+    if n > cap:
+        raise ValueError(f'{query}: {n} rows exceed declared cap {cap}; check max_hsps and cap')
+    lowest = min(h[2] for h in rows)
+    eligible = [h for h in rows if h[0] >= args.min_identity and h[1] >= args.min_coverage]
+    saturated = n >= cap
+    r.update(N_hits=n, N_eligible_hits=len(eligible), Lowest_reported_bitscore=lowest,
+             Hit_limit_reached=int(saturated))
+    if not eligible:
+        r.update(Status='no_eligible_hits', Truncation_risk=int(saturated))
+        return r
+    # Tie-break identity and coverage only for diagnostic best-hit metrics.
+    best = max(eligible, key=lambda h: (h[2], h[0], h[1]))
+    cutoff = best[2] * (1 - args.window / 100)
+    retained = [h for h in eligible if h[2] >= cutoff - 1e-9]
+    risk = saturated and lowest >= cutoff - 1e-9
+    r.update(Best_eligible_bitscore=best[2], Best_eligible_identity=best[0],
+             Best_eligible_coverage=best[1], Min_retained_bitscore=min(h[2] for h in retained),
+             N_retained_hits=len(retained), Truncation_risk=int(risk))
+    valid, unresolved = set(), set()
+    for h in retained:
+        for token in h[3].split(';'):
+            token = token.strip() or 'MISSING'
+            t = tax.resolve(token)
+            if t is None:
+                unresolved.add(token)
+            else:
+                valid.add(t)
+    r.update(N_taxids=len(valid), N_unresolved_taxids=len(unresolved),
+             Unresolved_taxids=';'.join(sorted(unresolved)))
+    if not valid:
+        r['Status'] = 'no_valid_taxids'
+        return r
+    strict_lca, strict_path = tax.lca(valid)
+    r.update(Strict_LCA_taxid=strict_lca, Strict_LCA_rank=tax.nodes[strict_lca][1],
+             Strict_Lineage_taxids=';'.join(map(str, strict_path)))
+    excluded, normalised, effective = set(), {}, set()
+    for t in valid:
+        if args.lca_mode != 'strict' and (t == 1 or 12908 in tax.lineage(t)):
+            excluded.add(t)
+            continue
+        mapped = tax.informative_ancestor(t) if args.lca_mode == 'informative' else t
+        if mapped != t:
+            normalised[t] = mapped
+        effective.add(mapped)
+    r.update(N_excluded_taxids=len(excluded), Excluded_taxids=';'.join(map(str, sorted(excluded))),
+             N_normalised_taxids=len(normalised),
+             Normalised_taxids=';'.join(f'{t}:{normalised[t]}' for t in sorted(normalised)),
+             N_effective_taxids=len(effective))
+    if not effective:
+        r.update(Status='no_informative_taxids', LCA_changed_by_filtering=1)
+        return r
+    lca, path = tax.lca(effective)
+    r['LCA_changed_by_filtering'] = int(lca != strict_lca)
+    r.update(LCA_taxid=lca, LCA_rank=tax.nodes[lca][1],
+             Lineage_taxids=';'.join(map(str, path)))
+    flags = []
+    if risk:
+        flags.append('truncated')
+    if unresolved:
+        flags.append('unresolved_taxids')
+    r['Status'] = ('provisional_' + '_and_'.join(flags) if flags else
+                   'root_lca' if lca == 1 else 'assigned')
+    for t in path:
+        rank = tax.nodes[t][1]
+        # NCBI uses domain in newer dumps; older dumps use superkingdom.
+        key = 'Domain' if rank in ('domain', 'superkingdom') else rank.capitalize()
+        if key in RANKS:
+            r[key + '_taxid'] = t
+    return r
+
+
+def process(path, allowed, skip, source, cap, args, tax, output):
+    seen = set()
+    for q, group in itertools.groupby(blast_rows(path), key=lambda h: h[0]):
+        if q in seen:
+            raise ValueError(f'{path}: query {q} is not in one contiguous block; sort by column 1')
+        seen.add(q)
+        if q not in allowed:
+            raise ValueError(f'{path}: query {q} not found in corresponding FASTA')
+        if q in skip:
+            continue
+        rows = [h for _, h in group]
+        output[q] = classify(q, rows, source, cap, args, tax)
+    print(f'{source}: {len(seen):,} queries with reported hits', file=sys.stderr)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('--fasta', required=True, type=Path, help='Original input FASTA (all queries)')
+    p.add_argument('--blast', required=True, type=Path, help='Original 15-column BLAST TSV')
+    p.add_argument('--taxonomy', required=True, type=Path, help='Directory of NCBI .dmp files')
+    p.add_argument('--output', required=True, type=Path, help='Output TSV; JSON summary alongside')
+    p.add_argument('--min-identity', type=float, default=90)
+    p.add_argument('--min-coverage', type=float, default=90)
+    p.add_argument('--window', type=float, default=2, help='Percent below best eligible bit score')
+    p.add_argument('--max-targets', type=int, default=1000, help='Original BLAST max_target_seqs')
+    p.add_argument('--rerun-fasta', type=Path, help='FASTA of ALL rerun queries, including no-hit queries')
+    p.add_argument('--rerun-blast', type=Path, help='Replacement BLAST TSV for rerun queries')
+    p.add_argument('--rerun-max-targets', type=int, default=10000)
+    p.add_argument('--lca-mode', choices=('strict', 'filtered', 'informative'), default='strict',
+                   help='strict: all resolved IDs; filtered: exclude root and unclassified branch 12908; informative: also collapse placeholder names')
+    p.add_argument('--version', action='version', version=VERSION)
+    a = p.parse_args()
+    if not all(0 <= x <= 100 for x in (a.min_identity, a.min_coverage, a.window)):
+        p.error('identity, coverage and window must be in [0,100]')
+    if min(a.max_targets, a.rerun_max_targets) < 1:
+        p.error('hit caps must be positive')
+    if bool(a.rerun_fasta) != bool(a.rerun_blast):
+        p.error('provide both --rerun-fasta and --rerun-blast, or neither')
+    inputs = [a.fasta, a.blast, a.rerun_fasta, a.rerun_blast]
+    if a.output.resolve() in {x.resolve() for x in inputs if x is not None}:
+        p.error('output must not overwrite an input')
+    original = fasta_ids(a.fasta)
+    rerun = fasta_ids(a.rerun_fasta) if a.rerun_fasta else {}
+    if not rerun.keys() <= original.keys():
+        raise ValueError('Rerun FASTA includes IDs absent from original FASTA')
+    print('Loading NCBI taxonomy...', file=sys.stderr)
+    tax = Taxonomy(a.taxonomy)
+    print(f'Loaded {len(tax.nodes):,} taxonomy nodes', file=sys.stderr)
+    if a.lca_mode != 'strict' and 12908 not in tax.nodes:
+        raise ValueError('Unclassified sequences TaxID 12908 absent from taxonomy')
+    if a.lca_mode == 'informative':
+        print('Identifying placeholder names...', file=sys.stderr)
+        tax.load_placeholders()
+    results = {q: blank(q, 'rerun' if q in rerun else 'original',
+                        a.rerun_max_targets if q in rerun else a.max_targets, a.lca_mode) for q in original}
+    process(a.blast, original, rerun, 'original', a.max_targets, a, tax, results)
+    if rerun:
+        process(a.rerun_blast, rerun, set(), 'rerun', a.rerun_max_targets, a, tax, results)
+    needed = {r[k] for r in results.values() for k in ('LCA_taxid', 'Strict_LCA_taxid', *(x+'_taxid' for x in RANKS)) if k in r}
+    print('Reading scientific names...', file=sys.stderr)
+    names = tax.names_for(needed)
+    a.output.parent.mkdir(parents=True, exist_ok=True)
+    temp = a.output.with_name(a.output.name + '.tmp')
+    with open(temp, 'w', encoding='utf-8', newline='') as f:
+        w = csv.DictWriter(f, fieldnames=FIELDS, delimiter='\t', lineterminator='\n', restval='NA')
+        w.writeheader()
+        for r in results.values():
+            if 'Strict_LCA_taxid' in r:
+                r['Strict_LCA_name'] = names[r['Strict_LCA_taxid']]
+            if 'LCA_taxid' in r:
+                r['LCA_name'] = names[r['LCA_taxid']]
+            for rank in RANKS:
+                if rank+'_taxid' in r:
+                    r[rank] = names[r[rank+'_taxid']]
+            w.writerow(r)
+    temp.replace(a.output)
+    summary = {'script_version': VERSION, 'created_utc': datetime.now(timezone.utc).isoformat(),
+               'parameters': {k: str(v.resolve()) if isinstance(v, Path) else v for k,v in vars(a).items()},
+               'total_queries': len(original), 'rerun_queries': len(rerun),
+               'status_counts': dict(Counter(r['Status'] for r in results.values())),
+               'hit_limit_reached': sum(r['Hit_limit_reached'] for r in results.values()),
+               'potential_truncation': sum(r['Truncation_risk'] for r in results.values()),
+               'queries_with_excluded_taxids': sum(r['N_excluded_taxids'] > 0 for r in results.values()),
+               'queries_with_normalised_taxids': sum(r['N_normalised_taxids'] > 0 for r in results.values()),
+               'lca_changed_by_filtering': sum(r['LCA_changed_by_filtering'] for r in results.values())}
+    meta = a.output.with_suffix(a.output.suffix + '.summary.json')
+    meta.write_text(json.dumps(summary, indent=2) + '\n', encoding='utf-8')
+    print(json.dumps(summary, indent=2))
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError) as e:
+        sys.exit(f'ERROR: {e}')
+```
+:::
+
+::: {.callout-note collapse="true"}
+## Example execution on Anemone
+
+From `mifish_short_170bp/`, with the `blast` environment activated:
+
+```bash
+sbatch ../scripts/blast_lca/01_blastn.sh \
+    taxonomy/all_reads.fasta \
+    taxonomy_core_nt/mifish_ONT_core_nt 1000
+
+# Once the initial search and selected 10,000-hit rerun are complete:
+sbatch --cpus-per-task=1 --mem=16G --time=04:00:00 \
+    --wrap='python3 ../scripts/blast_lca/02_lca_v1.1.py \
+        --fasta taxonomy/all_reads.fasta \
+        --blast taxonomy_core_nt/mifish_ONT_core_nt.tsv \
+        --rerun-fasta taxonomy_core_nt/queries_to_rerun.fasta \
+        --rerun-blast taxonomy_core_nt/mifish_ONT_core_nt_10k.tsv \
+        --taxonomy "$HOME/ote_db/ncbi_taxonomy/2026-12-15" \
+        --min-identity 90 --min-coverage 90 --window 1 \
+        --max-targets 1000 --rerun-max-targets 10000 \
+        --lca-mode informative \
+        --output taxonomy_core_nt/LCA_informative_id90_cov90_win1.tsv'
+```
+
+The extended search uses the same BLAST script with the selected query FASTA and `10000` as its third argument. BLAST and Python are not executed during rendering.
+:::
+
+## MiFish pilot: methodological evaluation
+
+MiFish was selected because of the evidence of substantial non-target amplification in the previous analyses. The pilot uses 5,484 individual Nanopore reads (140–200 bp after trimming), rather than consensus OTUs. This is a useful test of unrestricted classification but not a direct estimate of performance for denoised ASVs or consensus sequences.
+
+*The figures below use the recorded summary counts from the December 2026 pilot. They do not require the large BLAST output files to render.*
+
+### Initial BLAST search
+
+Of 5,484 input reads, **4,921 (89.7%)** had reported BLAST hits (3,878,507 alignments). Only 2,259 had at least one hit meeting both 90% identity and 90% coverage. Partial alignments were a major cause of rejection.
+
+```{r}
+#| label: fig-mifish-alignment
+#| fig-cap: "Identity and coverage of the first reported hit for 4,921 reads. The first hit meets both 90% criteria for 2,224 reads; another 35 have an eligible alternative hit."
+#| fig-width: 6
+#| fig-height: 3.6
+ggplot(alignment, aes(coverage, identity)) +
+  geom_tile(aes(fill = reads), colour = "white", linewidth = 1.2) +
+  geom_text(aes(label = label), colour = "#152D3B", size = 5) +
+  scale_fill_gradient(low = "#EDF3F6", high = "#78B8B5") +
+  coord_fixed(ratio = .75) +
+  labs(x = "Query coverage", y = "Sequence identity") +
+  report_theme + theme(panel.grid = element_blank(), legend.position = "none")
+```
+
+The broad search recovered fish, bacterial and other eukaryotic matches. Human first-hit matches included all 183 filter-control reads, providing evidence of contamination and illustrating the value of retaining non-target taxa during classification. First-hit labels are not final identifications.
+
+### Is the 1,000-hit limit sufficient?
+
+A total of 2,379 queries were rerun with a 10,000-target cap: those potentially truncated at a 5% window (using 90% identity and coverage) or reaching the original cap without eligible hits. At a 2% window, strict LCA results were compared between the original and combined searches.
+
+| Diagnostic | Original (1k) | Combined (1k + 10k) |
+|:--|--:|--:|
+| Hit limit reached | 3,566 | 2,987 |
+| Potential truncation (including queries without eligible hits) | 2,142 | 1,478 |
+| Provisional truncated LCA | 587 | 542 |
+| No eligible hits | 2,662 | 2,620 |
+
+**99.23% of all query TaxIDs were unchanged** (5,442/5,484, including unassigned queries). The 42 changes coincided with 42 newly eligible queries; no previously calculated LCA changed in this comparison. Residual truncation remains substantial, so we retained the flags and combined search rather than increasing the cap further. This is evidence of stability for this dataset and parameter set, not proof of completeness.
+
+### Does informative LCA improve interpretability?
+
+Root assignments frequently contained TaxID 155900 (`uncultured organism`). In a diagnostic of 409 root/cellular-root assignments, 302 contained this TaxID; removing it alone changed 233 LCAs. We subsequently compared the three modes using 90% identity, 90% coverage and a 2% window.
+
+```{r}
+#| label: fig-lca-domain
+#| fig-cap: "Domain assignments across LCA modes, as a percentage of all 5,484 reads. Filtering recovered 212 domain assignments."
+#| fig-width: 7
+#| fig-height: 3.3
+ggplot(mode_counts, aes(method, 100 * reads / n_reads, fill = domain)) +
+  geom_col(width = .62) +
+  geom_text(aes(label = ifelse(reads >= 250, sprintf("%.1f%%", 100 * reads / n_reads), "")),
+            position = position_stack(vjust = .5), colour = "#152D3B", size = 3.7) +
+  scale_fill_manual(values = c("No domain" = unname(pal["grey"]),
+                               Bacteria = "#E5B86E", Eukaryota = "#78B8B5")) +
+  scale_y_continuous(breaks = seq(0, 100, 25), labels = function(x) paste0(x, "%"),
+                     expand = expansion(mult = c(0, .02))) +
+  labs(x = NULL, y = "All reads") + report_theme
+```
+
+```{r}
+#| label: fig-lca-ranks
+#| fig-cap: "Selected exact LCA ranks (not cumulative lineage counts). Normalising placeholder taxa reduces nominal species-level precision without losing domain assignments."
+#| fig-width: 7
+#| fig-height: 3.5
+ggplot(rank_counts, aes(rank, reads, fill = method)) +
+  geom_col(position = position_dodge(width = .8), width = .72) +
+  scale_fill_manual(values = c(Strict = "#AAB6C2", Filtered = unname(pal["blue"]), Informative = unname(pal["teal"]))) +
+  scale_y_continuous(labels = function(x) format(x, big.mark = ",", scientific = FALSE, trim = TRUE)) +
+  labs(x = "Exact LCA rank", y = "Reads") + report_theme
+```
+
+Filtering eliminated 342 root LCAs, while cellular-root assignments increased from 67 to 197. Normalisation then reduced exact species-rank assignments from 1,462 to 1,187. The principal named fish taxa retained the same aggregate counts across modes. We selected informative LCA as the working method because it better distinguishes biological taxonomic information from placeholder labels, while retaining the strict LCA for comparison.
+
+### Sensitivity to the bit score window
+
+We compared 0%, 1%, 2% and 5% windows using informative LCA and the combined BLAST results. Identity and coverage remained fixed at 90%.
+
+```{r}
+#| label: fig-window-outcomes
+#| fig-cap: "Assignment outcomes across bit score windows. Species-rank LCAs and domain assignments include provisional results; these metrics are not mutually exclusive."
+#| fig-width: 7
+#| fig-height: 3.7
+ggplot(window_counts, aes(window, reads, colour = metric)) +
+  geom_line(linewidth = .9) + geom_point(size = 2.6) +
+  scale_x_continuous(breaks = windows, labels = function(x) paste0(x, "%")) +
+  scale_colour_manual(values = c("Known domain" = unname(pal["blue"]),
+      "Species-rank LCA" = unname(pal["teal"]), "Provisional: truncated" = unname(pal["amber"]),
+      "Cellular organisms" = unname(pal["dark"]))) +
+  labs(x = "Bit score window", y = "Reads") +
+  guides(colour = guide_legend(nrow = 2)) + report_theme
+```
+
+```{r}
+#| label: fig-window-fish
+#| fig-cap: "Selected fish LCAs. Counts not reported among the 30 most frequent taxa at 5% are omitted rather than assumed to be zero."
+#| fig-width: 7
+#| fig-height: 3.7
+ggplot(fish_counts[!is.na(fish_counts$reads), ], aes(window, reads, colour = taxon)) +
+  geom_line(linewidth = .9) + geom_point(size = 2.6) +
+  scale_x_continuous(breaks = windows, labels = function(x) paste0(x, "%")) +
+  scale_colour_manual(values = c("Sprattus sprattus" = unname(pal["teal"]),
+      "Clupeinae" = unname(pal["amber"]), "Clupea harengus" = unname(pal["blue"]), "Salmo salar" = unname(pal["dark"]))) +
+  labs(x = "Bit score window", y = "Reads") +
+  guides(colour = guide_legend(nrow = 2)) + report_theme
+```
+
+The strongest drop in species-rank resolution occurred between 1% and 2% (1,550 to 1,187 reads). Sprat assignments decreased from 270 to six, while Clupeinae increased from 57 to 332. The short MiFish region has limited discrimination between closely related clupeids; sequencing errors can further affect individual-read identification ([Doorenspleet et al., 2025](https://doi.org/10.1111/1755-0998.14079)). A 1% window is therefore a **provisional working choice** for MiFish, with 2% retained as a conservative comparison. Greater resolution is not evidence of greater accuracy.
+
+### Sensitivity to sequence identity and query coverage
+
+We evaluated 15 combinations of minimum sequence identity (85–99%) 
+and query coverage (80–95%), using informative LCA, a 1% bit score 
+window and the combined BLAST results.
+
+```{r}
+#| label: fig-identity-coverage
+#| fig-cap: "Effect of minimum identity and query coverage on fish and bacterial assignments."
+#| fig-width: 7
+#| fig-height: 4.5
+
+ggplot(sensitivity_long,
+       aes(factor(coverage), factor(identity),
+           fill = reads)) +
+  geom_tile(colour = "white", linewidth = 1) +
+  geom_text(aes(label = reads), size = 4) +
+  facet_wrap(~group) +
+  scale_fill_gradient(
+    low = "#EDF3F6",
+    high = "#78B8B5"
+  ) +
+  labs(
+    x = "Minimum query coverage (%)",
+    y = "Minimum sequence identity (%)",
+    fill = "Reads"
+  ) +
+  report_theme +
+  theme(panel.grid = element_blank())
+```
+
+Increasing coverage from 80% to 95% at 90% identity reduced bacterial 
+assignments by 50.4%, while reducing fish assignments by only 1.9%. 
+Fish recovery was more sensitive to sequence identity, particularly 
+above 95%.
+
+We therefore retained 95% query coverage and investigated the 
+trade-off between sensitivity (90% identity) and stringency 
+(95% identity). Bacterial assignments are not necessarily erroneous 
+but may represent genuine non-target amplification.
+
+## Current configuration and next steps
+
+| Component | Working choice |
+|:--|:--|
+| Database and taxonomy | Fixed October / December 2026 snapshots |
+| BLAST hit cap | 1,000; selective 10,000-hit rerun |
+| LCA mode | Informative; retain strict LCA and uncertainty flags |
+| Bit score window | 1% |
+| Minimum query coverage | 95% |
+| Minimum sequence identity | 95% (primary); 90% (exploratory) |
+
+The MiFish pilot demonstrates that a unified BLAST–LCA approach 
+can recover nearly all reads matched by a specialised reference 
+database while providing additional information on non-target 
+amplification.
+
+Further evaluation will focus on taxonomic agreement at family, 
+genus and species levels, followed by validation using known 
+reference sequences or mock communities. The selected parameters 
+remain provisional and should not be transferred unchanged to 
+other markers or sequence types without evaluation.

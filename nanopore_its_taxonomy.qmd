@@ -1,0 +1,520 @@
+---
+title: "Nanopore ITS taxonomic assignment"
+format:
+  html:
+    toc: true
+    code-fold: true
+    code-summary: "Show code"
+execute:
+  cache: false
+  freeze: false
+  warning: false
+  message: false
+params:
+  input_dir: "data/ITS/nanopore"
+  control_samples: [filter_control_barcode53, negative_control_barcode54]
+  output_file: "ITS_final_taxa.rds"
+---
+
+## Background
+
+The Nanopore ITS2 dataset comprises 1,126 unique consensus OTUs generated from 33 environmental samples and two controls. Consensus lengths range from 203 to 792 bp (median 357 bp); 1,096 OTUs recruited at least one read in the original mapping analysis. The existing OTU sequences and abundance table were retained without repeating consensus generation or read mapping.
+
+The initial taxonomy was generated with DADA2 and the fungal-focused UNITE v10.0 database. Poor resolution and BLAST matches to non-fungal organisms suggested that the reference database was limiting taxonomic recovery. We therefore applied the same complementary classification strategies evaluated for Illumina ITS2. UNITE v10.2 includes all eukaryotes, and EUKARYOME provides an alternative reference taxonomy. The EUKARYOME Bayesian reference was truncated to genus level to avoid the large-reference lineage-count problem encountered with the full database in the Illumina analysis.
+
+The General EUKARYOME v2.1 reference FASTA was filtered to exclude special `k___` categories, sequences outside 100–2,000 bp and sequences containing non-ACGT bases, retaining 1,780,916 of 1,877,003 references. VSEARCH v2.29.1 was run with `--id 0.80 --query_cov 0.85 --strand both --iddef 2 --maxaccepts 500 --maxrejects 1000 --maxhits 500`. The search returned matches for 1,050 of 1,126 OTUs (93.25%). Reference filtering can affect lineages disproportionately, and the search limits mean that the candidate set is not exhaustive.
+
+### Taxonomic classification strategies
+
+| Method | Reference database | Classification approach |
+|:---|:---|:---|
+| Original DADA2 | UNITE v10.0 (fungi) | Bayesian, minimum bootstrap 50% |
+| DADA2 | UNITE v10.2 (all eukaryotes) | Bayesian, minimum bootstrap 50% |
+| DADA2 | EUKARYOME v2.1 (genus-level) | Bayesian, minimum bootstrap 80% |
+| VSEARCH + LCA | EUKARYOME v2.1 (quality-filtered) | Alignment-based classification |
+
+Assignment completeness is not the same as accuracy. The original classification is retained as a benchmark only; the new strategies are used to compile the integrated taxonomy.
+
+## Load and validate data
+
+```{r}
+#| label: ont-its-setup
+
+library(tidyverse)
+library(Biostrings)
+
+input <- function(f) file.path(params$input_dir, f)
+ranks <- c("Kingdom", "Phylum", "Class", "Order", "Family", "Genus", "Species")
+
+otu <- as.matrix(readRDS(input("otu.rds")))
+ids <- rownames(otu)
+
+seqs <- readDNAStringSet(input("otu_representatives_final.fasta"))
+names(seqs) <- sub("[;[:space:]].*$", "", names(seqs))
+
+stopifnot(
+  !is.null(ids), !anyDuplicated(ids), !anyDuplicated(colnames(otu)),
+  !anyDuplicated(names(seqs)), setequal(ids, names(seqs)),
+  is.numeric(otu), all(is.finite(otu)), all(otu >= 0)
+)
+seqs <- seqs[ids]
+
+controls <- unlist(params$control_samples, use.names = FALSE)
+stopifnot(length(controls) == 2L, all(controls %in% colnames(otu)))
+keep <- !colnames(otu) %in% controls
+
+reads <- setNames(rowSums(otu[, keep, drop = FALSE]), ids)
+control_reads <- setNames(rowSums(otu[, !keep, drop = FALSE]), ids)
+observed <- reads > 0
+stopifnot(sum(reads) > 0)
+
+tibble(
+  Metric = c("Total OTUs", "OTUs with reads in any sample",
+             "Environmental OTUs", "Environmental samples", "Controls",
+             "Environmental reads", "Control reads"),
+  Value = c(length(ids), sum(rowSums(otu) > 0), sum(observed),
+            sum(keep), sum(!keep), sum(reads), sum(control_reads))
+) %>% knitr::kable(format.args = list(big.mark = ","))
+
+# Harmonise rank prefixes and unresolved labels.
+# Species labels are stored as epithets, as in the Illumina report.
+clean_tax <- function(x) {
+  x <- trimws(as.character(x))
+  x <- sub("^[dkpcofgs](__+|[[:space:]]+)", "", x, ignore.case = TRUE)
+  unresolved <- is.na(x) |
+    grepl("^(|na|unknown|unclassified|unassigned|uncultured|unidentified)$|incertae[._ ]+sedis",
+          x, ignore.case = TRUE)
+  x[unresolved] <- NA_character_
+  x
+}
+
+species_epithet <- function(s, g) {
+  for (i in which(!is.na(s) & !is.na(g))) {
+    for (prefix in c(paste0(g[i], "_"), paste0(g[i], " "))) {
+      if (startsWith(s[i], prefix)) {
+        s[i] <- substring(s[i], nchar(prefix) + 1L)
+      }
+    }
+  }
+  clean_tax(s)
+}
+
+normalise <- function(x) {
+  x <- as.matrix(x)
+  stopifnot(!anyDuplicated(rownames(x)), setequal(rownames(x), ids),
+            !anyDuplicated(colnames(x)), all(colnames(x) %in% ranks),
+            "Kingdom" %in% colnames(x))
+  x <- x[ids, , drop = FALSE]
+  # Special reference categories must not be treated as nuclear ITS taxa.
+  special <- grepl("^(_|k___)", trimws(x[, "Kingdom"]),
+                   ignore.case = TRUE)
+  out <- matrix(NA_character_, length(ids), length(ranks),
+                dimnames = list(ids, ranks))
+  out[, colnames(x)] <- matrix(clean_tax(x), nrow = length(ids))
+  out[special, ] <- NA_character_
+  out[, "Species"] <- species_epithet(out[, "Species"], out[, "Genus"])
+  out
+}
+
+# Accept either naming convention for the DADA2 result list.
+get_tax <- function(res) {
+  if (!is.null(res[["tax"]])) res[["tax"]] else res[["taxa"]]
+}
+
+original_raw <- readRDS(input("taxa.rds"))
+unite_res <- readRDS(input("ITS_res_UNITE.rds"))
+euk_res <- readRDS(input("ITS_res_EUKARYOME_toGenus.rds"))
+
+original <- normalise(original_raw)
+unite <- normalise(get_tax(unite_res))
+euk_genus <- normalise(get_tax(euk_res))
+
+hits <- read_tsv(
+  input("EUKARYOME_clean_vsearch_hits_80.tsv"),
+  col_names = c("OTU", "Target", "Identity", "Coverage",
+                "Target_coverage", "Alignment_length"),
+  col_types = cols(OTU = col_character(), Target = col_character(),
+                   .default = col_double())
+) %>%
+  extract(Target, into = "Lineage", regex = "^[^;]+;(.*)$", remove = FALSE) %>%
+  separate(Lineage, into = ranks, sep = ";", fill = "right", extra = "drop") %>%
+  mutate(across(all_of(ranks), clean_tax),
+         Species = species_epithet(Species, Genus))
+
+stopifnot(nrow(hits) > 0, all(hits$OTU %in% ids),
+          all(is.finite(hits$Identity)), all(is.finite(hits$Coverage)),
+          all(between(hits$Identity, 0, 100)),
+          all(between(hits$Coverage, 0, 100)))
+```
+
+Controls and zero-abundance OTUs are retained in the input and exported taxonomy. Assignment summaries below use only OTUs observed in environmental samples, except the reference-matching heatmap, which includes all consensus sequences. The original control counts are preserved separately for inspection.
+
+## Alignment quality and LCA
+
+Reference matches were compared across identity and query coverage thresholds. Hits meeting the initial thresholds of 80% identity and the specified minimum query coverage were ranked by a combined score (identity × coverage / 100). All hits within 0.5 percentage points of the best eligible score were retained. Strict lowest common ancestor (LCA) classification requires identical non-missing labels across selected references and continuous agreement from kingdom to the assigned rank.
+
+Exploratory minimum identities of 80%, 85%, 90%, 90%, 95%, 97% and 99% were applied from kingdom to species, respectively. Species-level calls additionally require at least 95% query coverage for every selected hit. These are operational thresholds, not validated universal ITS taxonomic boundaries. The primary analysis uses 90% coverage, with 85% and 95% evaluated for sensitivity.
+
+```{r}
+#| label: ont-its-lca
+
+min_identity <- setNames(c(80, 85, 90, 90, 95, 97, 99), ranks)
+
+make_lca <- function(cov = 90, window = 0.5, min_id = 80) {
+  selected <- hits %>%
+    filter(Identity >= min_id, Coverage >= cov) %>%
+    mutate(Score = Identity * Coverage / 100) %>%
+    group_by(OTU) %>%
+    filter(Score >= max(Score) - window - 1e-8) %>%
+    ungroup()
+
+  groups <- split(selected, selected$OTU)
+  mat <- matrix(NA_character_, length(ids), length(ranks),
+                dimnames = list(ids, ranks))
+  for (id in names(groups)) {
+    h <- groups[[id]]
+    for (r in ranks) {
+      u <- unique(h[[r]])
+      if (length(u) != 1L || is.na(u[1]) ||
+          min(h$Identity) < min_identity[r] ||
+          (r == "Species" && min(h$Coverage) < 95)) break
+      mat[id, r] <- u[1]
+    }
+  }
+  list(tax = mat, selected = selected, groups = groups)
+}
+
+lca85 <- make_lca(85)
+lca90 <- make_lca(90)
+lca95 <- make_lca(95)
+
+matching <- expand_grid(
+  Identity = c(80, 85, 90, 95, 97, 99, 100),
+  Coverage = c(85, 90, 95, 100)
+) %>%
+  mutate(
+    Matched_OTUs = map2_int(Identity, Coverage, ~
+      n_distinct(hits$OTU[hits$Identity >= .x & hits$Coverage >= .y])),
+    Percent = 100 * Matched_OTUs / length(ids)
+  )
+
+matching %>%
+  ggplot(aes(factor(Coverage), factor(Identity), fill = Percent)) +
+  geom_tile(colour = "white") +
+  geom_text(aes(label = sprintf("%.1f", Percent),
+                colour = Percent > 50), size = 3.6) +
+  scale_colour_manual(values = c("TRUE" = "black", "FALSE" = "white"),
+                      guide = "none") +
+  scale_fill_viridis_c(limits = c(0, 100)) +
+  labs(x = "Minimum query coverage (%)",
+       y = "Minimum identity (%)", fill = "OTUs (%)") +
+  theme_bw()
+```
+
+At 85% coverage, 76.3% of Nanopore OTUs have a match at 97% identity, compared with 32.1% at 90% coverage and 2.8% at 95% coverage. These results demonstrate the sensitivity of the reference-matching rate to coverage thresholds. Reference length, amplicon boundaries, sequence accuracy and taxonomic composition may all contribute; the analysis does not distinguish among these explanations.
+
+## Comparison of assignment strategies
+
+```{r}
+#| label: ont-its-comparison
+#| fig-width: 10
+#| fig-height: 4.5
+
+methods <- list(
+  "Original UNITE" = original,
+  "DADA2 + UNITE" = unite,
+  "DADA2 + EUKARYOME" = euk_genus,
+  "VSEARCH + LCA" = lca90$tax
+)
+
+summarise_tax <- function(mat) {
+  stopifnot(setequal(rownames(mat), ids))
+  mat <- mat[ids, ranks, drop = FALSE]
+  assigned <- !is.na(mat)
+  Assigned_OTUs <- colSums(assigned[observed, , drop = FALSE])
+  Assigned_Reads <- colSums(sweep(assigned, 1, reads[ids], "*"))
+
+  tibble(
+    Rank = ranks,
+    Assigned_OTUs = unname(Assigned_OTUs),
+    Assigned_Reads = unname(Assigned_Reads),
+    OTU_pct = 100 * Assigned_OTUs / sum(observed),
+    Read_pct = 100 * Assigned_Reads / sum(reads)
+  )
+}
+
+comparison <- imap_dfr(methods, ~ mutate(summarise_tax(.x), Method = .y)) %>%
+  mutate(across(c(Assigned_OTUs, Assigned_Reads, OTU_pct, Read_pct),
+                ~ replace(.x, Method == "DADA2 + EUKARYOME" & Rank == "Species", NA)))
+
+comparison %>%
+  select(Method, Rank, Assigned_OTUs, Assigned_Reads, OTU_pct, Read_pct) %>%
+  knitr::kable(digits = 1, format.args = list(big.mark = ","))
+
+plot_comparison <- function(x) {
+  x %>%
+    pivot_longer(c(OTU_pct, Read_pct), names_to = "Metric", values_to = "Percent") %>%
+    mutate(
+      Rank = factor(Rank, levels = ranks),
+      Metric = factor(Metric, levels = c("OTU_pct", "Read_pct"),
+                      labels = c("OTU-based", "Read-weighted"))
+    ) %>%
+    filter(!is.na(Percent)) %>%
+    ggplot(aes(Rank, Percent, colour = Method, group = Method)) +
+    geom_line() + geom_point() +
+    facet_wrap(~ Metric) +
+    scale_y_continuous(limits = c(0, 100)) +
+    labs(x = NULL, y = "Assigned (%)", colour = NULL) +
+    theme_bw() +
+    theme(axis.text.x = element_text(angle = 45, hjust = 1),
+          legend.position = "bottom")
+}
+
+plot_comparison(comparison)
+```
+
+OTU-based assignment measures how many distinct observed variants receive a classification, whereas read-weighted assignment indicates the fraction of environmental reads represented by those classifications. Species-level assignment was not attempted with the genus-truncated EUKARYOME Bayesian reference and is therefore shown as missing rather than zero.
+
+### Agreement between methods
+
+Exact-label agreement was calculated only among environmental OTUs assigned by both methods at a given rank. Agreement may reflect shared reference information rather than independent validation. Taxonomic synonyms and differing rank conventions can also produce apparent disagreement.
+
+```{r}
+#| label: ont-its-agreement
+
+agreement <- combn(names(methods), 2, simplify = FALSE) %>%
+  map_dfr(function(pair) {
+    a <- methods[[pair[1]]]
+    b <- methods[[pair[2]]]
+    map_dfr(ranks, function(r) {
+      both <- !is.na(a[, r]) & !is.na(b[, r]) & observed
+      same <- both & !is.na(a[, r] == b[, r]) & a[, r] == b[, r]
+      n <- sum(both)
+      tibble(
+        Methods = paste(pair, collapse = " / "), Rank = r,
+        Both = n, Agreement_pct = if (n > 0) 100 * sum(same) / n else NA_real_
+      )
+    })
+  })
+
+agreement %>%
+  mutate(Agreement = if_else(Both > 0,
+                             sprintf("%.1f%% (n=%d)", Agreement_pct, Both),
+                             "—")) %>%
+  select(Methods, Rank, Agreement) %>%
+  pivot_wider(names_from = Rank, values_from = Agreement) %>%
+  select(Methods, all_of(ranks)) %>% knitr::kable()
+```
+
+### Sensitivity of LCA classification
+
+```{r}
+#| label: ont-its-coverage-sensitivity
+
+list(`85%` = lca85$tax, `90%` = lca90$tax, `95%` = lca95$tax) %>%
+  imap_dfr(~ mutate(summarise_tax(.x), Coverage = .y)) %>%
+  select(Coverage, Rank, Assigned_OTUs, OTU_pct, Read_pct) %>%
+  knitr::kable(digits = 1)
+```
+
+## Taxonomy of the dominant OTUs
+
+```{r}
+#| label: ont-its-dominant-otus
+
+top_ids <- head(names(sort(reads[observed], decreasing = TRUE)), 10)
+
+imap_dfr(methods, ~ as_tibble(.x[top_ids, , drop = FALSE], rownames = "OTU") %>%
+  mutate(Method = .y, Reads = unname(reads[OTU]),
+         Read_pct = 100 * Reads / sum(reads))) %>%
+  select(OTU, Reads, Read_pct, Method, Kingdom, Phylum, Order, Genus, Species) %>%
+  arrange(desc(Reads), Method) %>%
+  knitr::kable(digits = 2, format = "html") %>%
+  kableExtra::kable_styling(full_width = FALSE) %>%
+  kableExtra::scroll_box(
+    width = "100%",
+    height = "400px",
+    fixed_thead = TRUE
+  )
+```
+
+### Reassignment of OTU_4
+
+OTU_4 was originally classified as an unresolved fungus. The updated UNITE classification provides no assignment, whereas the genus-level EUKARYOME Bayesian classification places it in the diatom genus *Lauderia*. The best EUKARYOME alignment has 100% identity, 90.2% query coverage and a 360 bp alignment. The species candidate is *Lauderia annulata*, but the primary species-level minimum coverage is 95%. An earlier NCBI BLAST search suggested *Porosira glacialis*, so the genus-level conclusion should remain provisional and the species unresolved.
+
+```{r}
+#| label: ont-its-otu4
+
+if ("OTU_4" %in% ids) {
+  tibble(OTU = "OTU_4", Length = width(seqs["OTU_4"]),
+         Environmental_reads = unname(reads["OTU_4"]),
+         Control_reads = unname(control_reads["OTU_4"]),
+         Environmental_read_pct = 100 * reads["OTU_4"] / sum(reads)) %>%
+    knitr::kable(digits = 2) %>% print()
+
+  imap_dfr(methods, ~ as_tibble(.x["OTU_4", , drop = FALSE]) %>%
+    mutate(Method = .y, .before = 1)) %>% knitr::kable() %>% print()
+
+  hits %>%
+    filter(OTU == "OTU_4") %>%
+    mutate(Score = Identity * Coverage / 100) %>%
+    arrange(desc(Score)) %>%
+    select(Identity, Coverage, Score, Family, Genus, Species) %>%
+    slice_head(n = 10) %>% knitr::kable(digits = 2) %>% print()
+}
+```
+
+## Provisional integrated taxonomy
+
+The cleaned EUKARYOME LCA at 90% query coverage is the primary assignment. Conflicting Bayesian labels are recorded but do not override a supported LCA lineage. The original fungal-focused UNITE classification is not used to determine the integrated taxonomy.
+
+Where LCA stops because one or more selected references lack a label, concordant assignments from both revised Bayesian classifiers may extend the lineage only if the retained references contain no contradictory label, rank-specific alignment thresholds are satisfied, and no preceding rank conflicts with either Bayesian classifier. Where there are no eligible VSEARCH hits, a continuous lineage shared by both Bayesian methods is retained as a fallback. A candidate set with explicit disagreement is not treated as absence of evidence. Because EUKARYOME Bayesian classification stops at genus, species assignments are obtained only from the strict LCA. All integrated assignments remain provisional and exact-label conflicts may reflect differences in taxonomic nomenclature.
+
+```{r}
+#| label: ont-its-final-taxonomy
+
+primary <- lca90$tax
+has_hits <- ids %in% lca90$selected$OTU
+final <- matrix(NA_character_, length(ids), length(ranks),
+                dimnames = list(ids, ranks))
+rank_source <- matrix(NA_character_, length(ids), length(ranks),
+                      dimnames = list(ids, ranks))
+
+for (i in seq_along(ids)) {
+  id <- ids[i]
+  h <- lca90$groups[[id]]
+  prior_conflict <- FALSE
+  for (r in ranks) {
+    a <- unite[id, r]
+    b <- euk_genus[id, r]
+    v <- primary[id, r]
+    bayes <- na.omit(c(a, b))
+    ref <- if (has_hits[i]) unique(na.omit(h[[r]])) else character()
+    all_labels <- unique(c(bayes, na.omit(v), ref))
+
+    conflict_here <- length(all_labels) > 1L
+
+    if (!is.na(v)) {
+      final[id, r] <- v
+      rank_source[id, r] <- "VSEARCH LCA"
+      prior_conflict <- prior_conflict || conflict_here
+      next
+    }
+
+    both_agree <- !is.na(a) && !is.na(b) && a == b
+    if (!both_agree || prior_conflict || conflict_here) break
+
+    if (has_hits[i]) {
+      sufficiently_supported <- min(h$Identity) >= min_identity[r] &&
+        (r != "Species" || min(h$Coverage) >= 95)
+      if (!sufficiently_supported || any(ref != a)) break
+      rank_source[id, r] <- "Bayesian agreement; LCA compatible"
+    } else {
+      rank_source[id, r] <- "Bayesian agreement; no eligible hits"
+    }
+    final[id, r] <- a
+  }
+}
+
+# Independently flag the first exact-label disagreement at any rank,
+# including where LCA was unable to resolve the lineage.
+conflict_rank <- vapply(ids, function(id) {
+  h <- lca90$groups[[id]]
+  for (r in ranks) {
+    labels <- unique(na.omit(c(unite[id, r], euk_genus[id, r],
+                              primary[id, r], if (!is.null(h)) h[[r]])))
+    if (length(labels) > 1L) return(r)
+  }
+  NA_character_
+}, character(1))
+
+deepest <- apply(!is.na(final), 1, function(x)
+  if (any(x)) tail(ranks[x], 1) else NA_character_)
+
+source <- apply(rank_source, 1, function(x) {
+  s <- unique(na.omit(x))
+  if (!length(s)) "Unresolved" else paste(s, collapse = " + ")
+})
+
+provenance <- tibble(
+  OTU = ids, Sequence = as.character(seqs),
+  Reads = unname(reads), Control_reads = unname(control_reads),
+  Has_eligible_hits = has_hits, Method = unname(source),
+  Conflict_rank = unname(conflict_rank), Deepest_rank = unname(deepest)
+) %>%
+  bind_cols(as_tibble(rank_source, .name_repair = "minimal") %>%
+              rename_with(~ paste0("Source_", .x)))
+
+final_comparison <- summarise_tax(final) %>%
+  mutate(Method = "Integrated taxonomy")
+bind_rows(comparison, final_comparison) %>%
+  plot_comparison()
+
+original_summary <- summarise_tax(original)
+final_comparison %>%
+  mutate(OTU_gain_pp = OTU_pct - original_summary$OTU_pct,
+         Read_gain_pp = Read_pct - original_summary$Read_pct) %>%
+  select(Rank, Assigned_OTUs, Assigned_Reads, OTU_pct, Read_pct,
+         OTU_gain_pp, Read_gain_pp) %>%
+  knitr::kable(digits = 2, format.args = list(big.mark = ","))
+```
+
+### Classification provenance and conflicts
+
+```{r}
+#| label: ont-its-provenance
+
+provenance %>%
+  filter(Reads > 0) %>%
+  group_by(Method) %>%
+  summarise(OTUs = n(), Reads = sum(Reads),
+            Read_pct = 100 * Reads / sum(reads), .groups = "drop") %>%
+  arrange(desc(Reads)) %>% knitr::kable(digits = 2)
+
+provenance %>%
+  filter(Reads > 0) %>%
+  group_by(Conflict_rank) %>%
+  summarise(OTUs = n(), Reads = sum(Reads),
+            Read_pct = 100 * Reads / sum(reads), .groups = "drop") %>%
+  arrange(desc(Reads)) %>% knitr::kable(digits = 2)
+
+# Report the most frequent kingdom disagreements.
+provenance %>%
+  filter(Reads > 0, Conflict_rank == "Kingdom") %>%
+  mutate(UNITE = unite[OTU, "Kingdom"],
+         EUKARYOME = euk_genus[OTU, "Kingdom"],
+         VSEARCH = primary[OTU, "Kingdom"],
+         Final = final[OTU, "Kingdom"]) %>%
+  group_by(UNITE, EUKARYOME, VSEARCH, Final) %>%
+  summarise(OTUs = n(), Reads = sum(Reads),
+            Read_pct = 100 * Reads / sum(reads), .groups = "drop") %>%
+  arrange(desc(Reads)) %>% slice_head(n = 15) %>% knitr::kable(digits = 2)
+```
+
+## Export integrated taxonomy
+
+The taxonomy retains all OTU identifiers in the exact row order of the original abundance matrix, including control-only and zero-abundance OTUs. The original taxonomy is preserved as a separate input. The resulting file can be used to rebuild the Nanopore ITS phyloseq object after review.
+
+```{r}
+#| label: ont-its-export
+
+final_export <- final[rownames(otu), ranks, drop = FALSE]
+stopifnot(identical(rownames(final_export), rownames(otu)),
+          identical(colnames(final_export), ranks),
+          nrow(final_export) == nrow(otu))
+
+output <- input(params$output_file)
+stopifnot(normalizePath(output, mustWork = FALSE) !=
+          normalizePath(input("taxa.rds"), mustWork = TRUE))
+
+dir.create(dirname(output), recursive = TRUE, showWarnings = FALSE)
+saveRDS(final_export, output)
+saveRDS(provenance, input("ITS_final_taxa_provenance.rds"))
+
+stopifnot(identical(readRDS(output), final_export))
+cat("Saved integrated taxonomy:", output, "\n")
+```
+
+## Conclusion
+
+The revised classification combines broader eukaryotic reference coverage with conservative alignment-based taxonomic resolution. The reassignment of OTU_4 illustrates the potential to recover non-fungal diversity overlooked by the original fungal-focused database. The integrated classification retains the same underlying consensus sequences and read abundances, facilitating comparison with the Illumina ITS2 dataset. Assignment percentages should be considered measures of taxonomic resolution rather than direct estimates of classification accuracy; conflicting and unresolved lineages remain candidates for further validation.

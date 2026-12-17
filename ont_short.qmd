@@ -1,4 +1,7 @@
 ---
+execute:
+  freeze: false
+  cache: false
 title: "Oxford Nanopore sequencing"
 subtitle: "Short amplicon metabarcoding"
 ---
@@ -192,7 +195,7 @@ These analyses aim to improve taxonomic resolution and classification coverage f
 
 # 📦 Building the phyloseq objects
 
-The ITS input `data/nanopore/ITS/taxa.rds` must contain the reviewed final taxonomy from the ITS supplementary report. The original input paths are retained so existing project files remain compatible.
+The ITS input `data/nanopore/ITS/taxa.rds` must contain the reviewed final taxonomy from the ITS supplementary report. COI uses the selected lineages exported by the Nanopore COI report.
 
 ```{r making_ps_objects_ont}
 #| cache: false
@@ -200,12 +203,7 @@ The ITS input `data/nanopore/ITS/taxa.rds` must contain the reviewed final taxon
 library(phyloseq)
 library(Biostrings)
 
-# Identify missing or unassigned taxonomy
-is_unassigned <- function(x) {
-  is.na(x) |
-    tolower(trimws(as.character(x))) %in%
-    c("", "na", "unclassified", "unassigned", "unknown")
-}
+source("R/taxonomy_helpers.R", local = TRUE)
 
 markers <- c("16S", "18S", "COI", "ITS", "rbcL")
 
@@ -223,13 +221,7 @@ otu <- as.matrix(readRDS(file.path(base, "otu.rds")))
   # 2. Taxonomy
   # ----------------------------
 
-  tax_file <- if (m == "COI") {
-    "taxa_COI_final.rds"
-  } else {
-    "taxa.rds"
-  }
-
-  tax_path <- file.path(base, tax_file)
+  tax_path <- if (m == "COI") "data/nanopore/COI/taxa_COI_final.rds" else file.path(base, "taxa.rds")
   taxa <- as.matrix(readRDS(tax_path))
   cat(m, "taxonomy:", tax_path, "\n")
 
@@ -309,50 +301,6 @@ otu <- as.matrix(readRDS(file.path(base, "otu.rds")))
     )
   }
 
-  # Reconstruct missing rbcL phylum assignments
-  if (m == "rbcL") {
-
-    diatom_classes <- c(
-      "Bacillariophyceae",
-      "Biddulphiophyceae",
-      "Coscinodiscophyceae",
-      "Fragilariophyceae",
-      "Leptocylindrophyceae",
-      "Melosirophyceae",
-      "Plagiogrammaphyceae",
-      "Striatellaphyceae",
-      "Thalassiosirophyceae"
-    )
-
-    diatom_families <- c(
-      "Lauderiaceae",
-      "Heliopeltaceae",
-      "Skeletonemataceae",
-      "Asterolampraceae",
-      "Triceratiaceae",
-      "Stephanodiscaceae",
-      "Entomoneidaceae"
-    )
-
-    # Identify missing phylum assignments
-    missing_phylum <- is_unassigned(taxa[, "Phylum"])
-
-    # Identify diatoms using lower taxonomic ranks
-    is_diatom <- 
-      trimws(taxa[, "Class"]) %in% diatom_classes |
-      trimws(taxa[, "Family"]) %in% diatom_families
-
-    # Reconstruct phylum where supported
-    reconstructed <- missing_phylum & is_diatom
-
-    taxa[reconstructed, "Phylum"] <- "Bacillariophyta"
-
-    cat(
-      "rbcL: phylum reconstructed for",
-      sum(reconstructed), "OTUs\n"
-    )
-  }
-
   # Standardise taxonomic ranks across markers
   ranks_to_keep <- c(
     "Phylum", "Class", "Order", "Family", "Genus", "Species"
@@ -362,9 +310,7 @@ otu <- as.matrix(readRDS(file.path(base, "otu.rds")))
 
   taxa <- taxa[, ranks_to_keep, drop = FALSE]
 
-  # Standardise every marker before constructing its phyloseq object
-  taxa[] <- trimws(taxa)
-  taxa[is_unassigned(taxa)] <- NA_character_
+  taxa <- prepare_taxonomy(taxa, m, "nanopore")
 
   # ----------------------------
   # 6. Sample metadata
@@ -843,7 +789,7 @@ plot_class_composition(ps_rbcL, "rbcL")
 
 ## Taxonomic richness across markers
 
-Richness summaries include biological samples only. Unique species are counted only when both genus and species are available; species assignment counts include all non-missing species labels.
+Richness describes environmental samples with observed reads. Named species use genus-qualified epithets. Ambiguous species and unresolved ranks are excluded only at the affected rank. PR2 genus groups are retained. For species summaries, reviewed clade and variety labels are aggregated under their parent species. Reference labels, including organelle tags, are retained separately. The current exports use the standard platform paths.
 
 ```{r}
 #| label: taxonomic-richness-ont
@@ -858,19 +804,9 @@ taxonomic_richness <- purrr::map_dfr(markers, function(m) {
 
   tax_df <- as.data.frame(as(tax_table(ps), "matrix"))
 
-  genus <- trimws(as.character(tax_df$Genus))
-  species <- trimws(gsub("_", " ", as.character(tax_df$Species)))
-  genus[is_unassigned(genus)] <- NA_character_
-  species[is_unassigned(species)] <- NA_character_
-
-  # Harmonise species epithets and binomials without changing taxonomy.
-  species_ok <- !is.na(genus) & !is.na(species)
-  species_names <- species[species_ok]
-  genus_prefix <- paste0(genus[species_ok], " ")
-  needs_prefix <- !startsWith(species_names, genus_prefix)
-  species_names[needs_prefix] <- paste0(
-    genus_prefix[needs_prefix], species_names[needs_prefix]
-  )
+  genus <- tax_df$Genus
+  species <- tax_df$Species
+  species_names <- species[!is.na(genus) & !is.na(species)]
 
   tibble(
     Marker = m,

@@ -1,0 +1,11 @@
+"Marker","Platform","Exported","Environmental","Control_only","Flagged_control_only","Env_reads","Epithet_like","Binomial_like","Flagged","Flagged_reads","Missing_text","Underscore","Numeric_ID_candidate","X_placeholder","Pseudonitzschia","Ambiguous_species","Species_without_genus","Genus_conflict","Epithet_collision","Mixed_forms","Other_species_format","Incertae_sedis","Incertae_genus_species","Recoverable_rbcL"
+"16S","Illumina",6697,6178,519,3,9392491,66,0,177,116563,0,10,53,0,0,0,0,0,15,0,0,121,0,0
+"16S","Nanopore",1703,1703,0,0,4340284,22,0,30,56067,0,0,0,0,0,0,0,0,6,0,0,24,0,0
+"18S","Illumina",10697,10694,3,2,9405442,0,2765,8411,8207018,0,8411,301,4521,0,5255,0,40,0,0,123,0,0,0
+"18S","Nanopore",1679,1679,0,0,5425991,0,341,1337,3633510,0,1337,53,874,0,934,0,4,0,0,28,0,0,0
+"COI","Illumina",15725,15720,5,1,8159043,0,1915,226,261073,0,21,4,0,0,187,0,0,0,0,18,19,0,0
+"COI","Nanopore",2716,2711,5,3,8806722,0,339,995,3451671,0,992,564,90,3,54,0,0,0,0,6,2,0,0
+"ITS","Illumina",8782,8612,170,0,10440943,38,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+"ITS","Nanopore",1096,1096,0,0,4937233,2,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0
+"rbcL","Illumina",1880,1873,7,0,12728205,0,647,127,481080,0,0,0,0,0,101,0,2,0,0,24,0,0,0
+"rbcL","Nanopore",1056,1056,0,0,15322203,0,400,74,635076,0,0,0,0,0,63,0,1,0,0,10,0,0,0

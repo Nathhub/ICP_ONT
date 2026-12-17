@@ -3,11 +3,11 @@ project:
   output-dir: _site
   render:
     - index.qmd
+    - illumina_coi_taxonomy.qmd
+    - nanopore_coi_taxonomy.qmd
     - illumina_short.qmd
     - ont_short.qmd
     - illumina_vs_ont_short.qmd
-    - illumina_coi_taxonomy.qmd
-    - nanopore_coi_taxonomy.qmd
     - ont_mifish_taxonomy.qmd
     - illumina_its_taxonomy.qmd
     - blast_lca_taxonomy.qmd

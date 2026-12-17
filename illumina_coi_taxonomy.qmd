@@ -1,4 +1,7 @@
 ---
+execute:
+  cache: false
+  freeze: false
 title: "COI taxonomic assignment"
 subtitle: "Illumina sequencing"
 ---
@@ -57,60 +60,13 @@ tx <- lapply(tx, function(x) {
 reads <- colSums(seqtab)[ids]
 stopifnot(length(reads) == length(ids), !anyNA(reads), sum(reads) > 0)
 
-# Exclude missing values and obvious placeholders, including MZG '_EXT'
-# and unresolved eKOI '_X' taxonomy; strip MIDORI2's NCBI ID suffix.
-clean_taxon <- function(x, rank) {
-  x <- trimws(as.character(x))
-  x <- sub("_[0-9]+$", "", x)
-  bad <- is.na(x) | x == "" |
-    grepl("^(NA|unknown|unclassified|unidentified|uncultured|unassigned)$",
-          x, ignore.case = TRUE) |
-    grepl(paste0("^", rank, "_"), x, ignore.case = TRUE) |
-    grepl("(_EXT|_X+)$", x, ignore.case = TRUE)
-  x[bad] <- NA_character_
-  if (rank == "Genus") {
-    x[tolower(x) %in% c("pseudo_nitzschia", "pseudonitzschia")] <-
-      "Pseudo-nitzschia"
-  }
-  if (rank == "Species") x <- gsub("_", " ", x)
-  x
-}
-
-# Use the cleaned version consistently for plots and final classification.
-for (db in dbs) {
-  for (rank in ranks) {
-    tx[[db]][, rank] <- clean_taxon(tx[[db]][, rank], rank)
-  }
-}
-
-valid_taxon <- function(x, rank) !is.na(x) & trimws(x) != ""
-
-# Database selection groups (same pragmatic definitions used for ONT).
-animal_phyla <- tolower(c(
-  "Arthropoda", "Chordata", "Cnidaria", "Mollusca", "Annelida",
-  "Nematoda", "Porifera", "Ctenophora", "Echinodermata",
-  "Bryozoa", "Rotifera", "Platyhelminthes", "Nemertea",
-  "Tardigrada", "Gastrotricha", "Chaetognatha", "Brachiopoda",
-  "Hemichordata", "Xenacoelomorpha"
-))
-protist_phyla <- tolower(c(
-  "Ochrophyta", "Bacillariophyta", "Myzozoa", "Dinoflagellata",
-  "Dinophyta", "Chlorophyta", "Haptophyta", "Picozoa",
-  "Ciliophora", "Cercozoa", "Amoebozoa", "Euglenozoa",
-  "Cryptophyta", "Oomycota", "Radiolaria", "Foraminifera",
-  "Apicomplexa", "Bigyra", "Labyrinthulomycota", "Perkinsozoa",
-  "Heterokontophyta"
-))
-get_group <- function(phylum) {
-  p <- tolower(phylum)
-  if (is.na(p) || p == "") return(NA_character_)
-  if (p %in% animal_phyla) return("Metazoan")
-  if (p %in% protist_phyla) return("Protist")
-  "Other"
-}
+source("R/coi_taxonomy_helpers.R", local = TRUE)
+tx <- lapply(tx, clean_coi)
 ```
 
 ### Comparison of taxonomic assignments
+
+Before database selection, both workflows remove terminal numeric identifiers, unassigned labels and unresolved `_X` and `_EXT` placeholders. The coverage summaries on this page describe available reference labels. The main workflow applies the stricter species rules after selection.
 
 The plots below report *availability* of taxonomic assignments, not agreement on their identity. Combined coverage represents ASVs or reads classified by **at least one** of the three databases; overlaps in the Venn diagram likewise do not imply identical genus assignments.
 
@@ -220,58 +176,7 @@ A priority-based integrated taxonomy was built using **eKOI for protists and mic
 ```{r}
 #| label: final-illumina-coi-taxonomy
 #| include: false
-priority <- list(
-  Protist = c("eKOI", "MIDORI2", "MZG"),
-  Metazoan = c("MZG", "MIDORI2", "eKOI"),
-  Other = c("MIDORI2", "eKOI", "MZG")
-)
-
-taxa_final <- matrix(NA_character_, nrow = length(ids), ncol = length(ranks),
-                     dimnames = list(ids, ranks))
-qc <- data.table(ASV = seq_along(ids), Sequence = ids,
-                 Group = NA_character_, Selected_database = NA_character_,
-                 Deepest_rank = NA_character_, Selection_reason = NA_character_,
-                 Broad_group_conflict = FALSE)
-for (i in seq_along(ids)) {
-  groups <- vapply(tx, function(x) get_group(x[i, "Phylum"]), character(1))
-  informative <- groups[!is.na(groups)]
-  votes <- table(informative)
-  group <- if (!length(informative)) "Other" else if (max(votes) > 1) {
-    names(votes)[which.max(votes)]
-  } else unname(informative[1])
-
-  qc$Group[i] <- group
-  qc$Broad_group_conflict[i] <- length(unique(informative)) > 1L
-  order_db <- priority[[group]]
-
-  exception <- isTRUE(tolower(tx$eKOI[i, "Genus"]) == "skeletonema" &
-                      tolower(tx$MIDORI2[i, "Genus"]) == "minidiscus")
-  if (exception) order_db <- c("MIDORI2", setdiff(order_db, "MIDORI2"))
-
-  genus_db <- order_db[vapply(tx[order_db], function(x) {
-    !is.na(x[i, "Genus"])
-  }, logical(1))]
-
-  if (length(genus_db)) {
-    selected <- genus_db[1]
-  } else {
-    depth <- vapply(tx[order_db], function(x) {
-      max(c(0L, which(!is.na(x[i, ranks]))))
-    }, integer(1))
-    if (max(depth) == 0L) next
-    selected <- order_db[which.max(depth)]
-  }
-
-  taxa_final[i, ] <- tx[[selected]][i, ranks]
-  qc$Selected_database[i] <- selected
-  qc$Deepest_rank[i] <- ranks[max(which(!is.na(taxa_final[i, ])))]
-  qc$Selection_reason[i] <- if (exception) "Minidiscus exception" else
-    if (selected == order_db[1]) "Preferred database" else "Fallback database"
-}
-
-# # Keep Illumina outputs separate from the corresponding ONT files.
-# saveRDS(taxa_final, file.path(base_dir, "taxa_COI_Illumina_final.rds"))
-# fwrite(qc, file.path(base_dir, "taxa_COI_Illumina_final_QC.tsv"), sep = "\t")
+taxa_final <- export_coi(tx, "illumina")
 ```
 
 ```{r}

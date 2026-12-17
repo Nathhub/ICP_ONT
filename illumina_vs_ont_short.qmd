@@ -9,6 +9,8 @@ format:
     code-summary: "Show R code"
     code-tools: true
 execute:
+  freeze: false
+  cache: false
   echo: true
   warning: false
   message: false
@@ -24,6 +26,7 @@ params:
 library(phyloseq)
 library(tidyverse)
 library(vegan)
+source("R/taxonomy_helpers.R", local = TRUE)
 
 ps_illumina <- readRDS("data/illumina/phyloseq_objects.rds")
 ps_nanopore <- readRDS("data/nanopore/phyloseq_objects.rds")
@@ -81,7 +84,7 @@ This report compares the performance of Illumina and Oxford Nanopore short-ampli
 
 ## Dataset preparation and harmonisation
 
-Sample identifiers were standardised and one-to-one correspondence verified for all environmental samples and controls. Taxonomic ranks were checked for consistency between platforms. Taxonomic nomenclature was harmonised by standardising formatting and removing missing labels, unresolved placeholders and ambiguous species assignments. Missing rbcL phylum assignments were reconstructed from recognised diatom classes and families, using the same rules for both workflows.
+Both platform reports use the same taxonomy rules before export. Sample IDs and rank order are checked here. Control aliases are used to separate controls from environmental samples and do not establish that the controls are physically equivalent. Species comparisons use harmonised names. PR2 genus groups remain distinct. The sensitivity option restores unresolved *incertae sedis* labels from the saved source tables.
 
 ```{r}
 #| label: harmonise-datasets
@@ -99,55 +102,23 @@ harmonise_sample_names <- function(ps) {
   ps
 }
 
-missing_labels <- c("", "na", "n/a", "nan", "none", "null", "unclassified",
-                    "unassigned", "unknown", "uncultured", "unidentified")
-
-clean_taxonomy <- function(ps, marker, exclude_unresolved = TRUE) {
-  tax <- as(tax_table(ps), "matrix")
-  tax[] <- trimws(gsub("\\s+", " ", gsub("_", " ", tax)))
-  if (marker == "COI") tax[] <- sub("\\s+[0-9]+$", "", tax)
-  tax[tolower(tax) %in% missing_labels | grepl("\\bX+$", tax)] <- NA_character_
-  tax[] <- gsub("\\bPseudonitzschia\\b", "Pseudo-nitzschia", tax)
-  if ("Species" %in% colnames(tax)) {
-    ambiguous <- grepl(
-      "\\b(sp|spp|cf|aff)\\b\\.?|\\b(uncultured|unidentified|unclassified|unknown)\\b",
-      tax[, "Species"], ignore.case = TRUE
-    )
-    tax[ambiguous, "Species"] <- NA_character_
-  }
-  # Explicitly distinguish unresolved placements from named genera/species.
-  if (exclude_unresolved) {
-    for (rank in intersect(ranks_ecology, colnames(tax))) {
-      unresolved <- grepl("incertae[[:space:]]+sedis", tax[, rank], ignore.case = TRUE)
-      tax[unresolved, rank] <- NA_character_
-    }
-  }
+# Reconstruct the optional sensitivity analysis from the matching source rows.
+restore_incertae <- function(ps, marker, platform) {
+  labels <- readRDS(file.path("data", tolower(platform),
+                              paste0(marker, "_labels.rds")))
+  ids <- taxa_names(ps)
+  stopifnot(all(ids %in% rownames(labels$original)))
+  tax <- normalise_taxonomy(labels$original[ids, , drop=FALSE], marker,
+                            exclude_incertae=FALSE)
   tax_table(ps) <- tax_table(tax)
   ps
 }
 
-diatom_classes <- c("Bacillariophyceae", "Biddulphiophyceae", "Coscinodiscophyceae",
-                    "Fragilariophyceae", "Leptocylindrophyceae", "Melosirophyceae",
-                    "Plagiogrammaphyceae", "Striatellaphyceae", "Thalassiosirophyceae")
-diatom_families <- c("Lauderiaceae", "Heliopeltaceae", "Skeletonemataceae",
-                     "Asterolampraceae", "Triceratiaceae", "Stephanodiscaceae",
-                     "Entomoneidaceae")
-
-reconstruct_rbcl_phylum <- function(ps) {
-  tax <- as(tax_table(ps), "matrix")
-  is_diatom <- tax[, "Class"] %in% diatom_classes |
-    tax[, "Family"] %in% diatom_families
-  tax[is.na(tax[, "Phylum"]) & is_diatom, "Phylum"] <- "Bacillariophyta"
-  tax_table(ps) <- tax_table(tax)
-  ps
-}
-
-prepare_platform <- function(objects) {
+prepare_platform <- function(objects, platform) {
   imap(objects, function(ps, m) {
     ps <- harmonise_sample_names(ps)
     stopifnot(identical(rank_names(ps), ranks))
-    ps <- clean_taxonomy(ps, m, params$exclude_incertae_sedis)
-    if (m == "rbcL") ps <- reconstruct_rbcl_phylum(ps)
+    if (!params$exclude_incertae_sedis) ps <- restore_incertae(ps, m, platform)
     ps
   })
 }
@@ -161,14 +132,14 @@ if (isTRUE(params$export_supplementary) && "ITS" %in% markers) {
     ps <- harmonise_sample_names(ps)
     ps <- prune_samples(environmental_samples, ps)
     ps <- prune_taxa(taxa_sums(ps) > 0, ps)
-    ps <- clean_taxonomy(ps, "ITS", exclude_unresolved = FALSE)
+    ps <- restore_incertae(ps, "ITS", platform)
     tax <- as.data.frame(as(tax_table(ps), "matrix"))
     tax$Reads <- taxa_sums(ps)[rownames(tax)]
     tax %>%
       mutate(Classification = case_when(
         is.na(Genus) ~ "Unassigned",
-        grepl("Fungi gen Incertae sedis", Genus, ignore.case = TRUE) ~ "Fungi Incertae sedis",
-        grepl("Incertae sedis", Genus, ignore.case = TRUE) ~ "Other unresolved",
+        grepl("Fungi[ _]gen[ _]Incertae[ _]sedis", Genus, ignore.case = TRUE) ~ "Fungi Incertae sedis",
+        grepl("Incertae[ _]sedis", Genus, ignore.case = TRUE) ~ "Other unresolved",
         TRUE ~ "Genus assigned")) %>%
       group_by(Classification) %>%
       summarise(Sequence_variants = n(), Reads = sum(Reads), .groups = "drop") %>%
@@ -178,8 +149,8 @@ if (isTRUE(params$export_supplementary) && "ITS" %in% markers) {
   })
 }
 
-ps_illumina <- prepare_platform(ps_illumina)
-ps_nanopore <- prepare_platform(ps_nanopore)
+ps_illumina <- prepare_platform(ps_illumina, "Illumina")
+ps_nanopore <- prepare_platform(ps_nanopore, "Nanopore")
 
 for (m in markers) {
   stopifnot(setequal(sample_names(ps_illumina[[m]]), expected_samples),
@@ -761,7 +732,7 @@ Detailed inventories, assignment tables, abundance and prevalence summaries, seq
 #| include: false
 
 if (isTRUE(params$export_supplementary)) {
-  out_dir <- "supplementary/illumina_vs_ont_short"
+  out_dir <- "supplementary/illumina_vs_ont_short_harmonised"
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
   depth_summary <- sequencing_depth %>%
     pivot_longer(c(Illumina, Nanopore), names_to = "Platform", values_to = "Reads") %>%

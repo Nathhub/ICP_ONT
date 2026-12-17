@@ -1,4 +1,7 @@
 ---
+execute:
+  freeze: false
+  cache: false
 title: "Illumina sequencing"
 subtitle: "Short amplicon metabarcoding"
 ---
@@ -117,7 +120,7 @@ markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL")
 for (m in markers) {
   track <- readRDS(file.path(data_dir, paste0(m, "_read-count-tracking.rds")))
   seqtab <- readRDS(file.path(data_dir, paste0(m, "_seqtab_nochim.rds")))
-  tax_path <- file.path(data_dir, paste0(m, "_taxa.rds"))
+  tax_path <- if (m == "COI") "data/Illumina/COI_taxa.rds" else file.path(data_dir, paste0(m, "_taxa.rds"))
   taxa <- readRDS(tax_path)
   cat(m, "taxonomy:", tax_path, "\n")
 
@@ -441,18 +444,13 @@ These analyses aim to improve taxonomic resolution and classification coverage f
 
 # 📦 Building the phyloseq objects
 
-The taxonomy inputs retain the existing per-marker filenames. The COI and ITS inputs must contain the reviewed final classifications from the supplementary analyses.
+COI uses the selected lineages exported by the Illumina COI page. ITS uses the existing ITS_taxa.rds input. Confirm its provenance before interpreting ITS results.
 
 ```{r making_ps_objects}
 #| cache: false
 library(phyloseq)
 
-# Identify missing or unassigned taxonomy
-is_unassigned <- function(x) {
-  is.na(x) |
-    tolower(trimws(as.character(x))) %in%
-    c("", "na", "unclassified", "unassigned", "unknown")
-}
+source("R/taxonomy_helpers.R", local = TRUE)
 
 markers <- c("16S", "18S", "COI", "MiFish", "ITS", "rbcL") # COI taxa is now from eKOI, MZG and MIDORI2  
 
@@ -471,11 +469,8 @@ for (m in markers) {
   # Align taxonomy to the ASV table
   taxa <- taxa[colnames(seqtab), , drop = FALSE]
   
-  # Standardise missing taxonomic assignments
   taxa <- as.matrix(taxa)
-  taxa[] <- trimws(taxa)
-  taxa[is_unassigned(taxa)] <- NA_character_
-  
+
   # Assign simple ASV identifiers
   asv_ids <- paste0("ASV", seq_len(ncol(seqtab)))
   
@@ -522,46 +517,6 @@ colnames(tax_table(ps_rbcL)) <- c(
   "Genus", "Species"
 )
 
-# Reconstruct missing phylum assignments for diatoms
-diatom_classes <- c(
-  "Bacillariophyceae",
-  "Biddulphiophyceae",
-  "Coscinodiscophyceae",
-  "Fragilariophyceae",
-  "Leptocylindrophyceae",
-  "Melosirophyceae",
-  "Plagiogrammaphyceae",
-  "Striatellaphyceae",
-  "Thalassiosirophyceae"
-)
-
-diatom_families <- c(
-  "Lauderiaceae",
-  "Heliopeltaceae",
-  "Skeletonemataceae",
-  "Asterolampraceae",
-  "Triceratiaceae",
-  "Stephanodiscaceae",
-  "Entomoneidaceae"
-)
-
-tax <- as(tax_table(ps_rbcL), "matrix")
-
-# Identify missing phylum assignments
-missing_phylum <- is_unassigned(tax[, "Phylum"])
-
-# Identify diatoms based on class or family assignments
-is_diatom <- trimws(tax[, "Class"]) %in% diatom_classes |
-  trimws(tax[, "Family"]) %in% diatom_families
-
-# Reconstruct phylum where supported by lower taxonomic ranks
-reconstructed <- missing_phylum & is_diatom
-tax[reconstructed, "Phylum"] <- "Bacillariophyta"
-cat("rbcL: phylum reconstructed for", sum(reconstructed), "ASVs\n")
-
-# Update phyloseq object
-tax_table(ps_rbcL) <- tax_table(tax)
-
 # Harmonise PR2 taxonomy with other reference databases
 colnames(tax_table(ps_18S))[
   rank_names(ps_18S) == "Division"
@@ -580,10 +535,8 @@ for (m in markers) {
 
   stopifnot(all(ranks_to_keep %in% colnames(tax)))
 
-  # Retain selected taxonomic ranks
-  tax_table(ps) <- tax_table(
-    tax[, ranks_to_keep, drop = FALSE]
-  )
+  tax <- prepare_taxonomy(tax[, ranks_to_keep, drop = FALSE], m, "illumina")
+  tax_table(ps) <- tax_table(tax)
 
   assign(paste0("ps_", m), ps)
 }
@@ -983,7 +936,7 @@ plot_class_composition(ps_rbcL, "rbcL")
 
 ## Taxonomic richness across markers
 
-Richness summaries include biological samples only. Unique species are counted only when both genus and species are available; species assignment counts include all non-missing species labels.
+Richness describes environmental samples with observed reads. Named species use genus-qualified epithets. Ambiguous species and unresolved ranks are excluded only at the affected rank. PR2 genus groups are retained. For species summaries, reviewed clade and variety labels are aggregated under their parent species. Reference labels, including organelle tags, are retained separately. The current exports use the standard platform paths.
 
 ```{r}
 #| label: taxonomic-richness
@@ -998,19 +951,9 @@ taxonomic_richness <- purrr::map_dfr(markers, function(m) {
 
   tax_df <- as.data.frame(as(tax_table(ps), "matrix"))
 
-  genus <- trimws(as.character(tax_df$Genus))
-  species <- trimws(gsub("_", " ", as.character(tax_df$Species)))
-  genus[is_unassigned(genus)] <- NA_character_
-  species[is_unassigned(species)] <- NA_character_
-
-  # Harmonise species epithets and binomials without changing taxonomy.
-  species_ok <- !is.na(genus) & !is.na(species)
-  species_names <- species[species_ok]
-  genus_prefix <- paste0(genus[species_ok], " ")
-  needs_prefix <- !startsWith(species_names, genus_prefix)
-  species_names[needs_prefix] <- paste0(
-    genus_prefix[needs_prefix], species_names[needs_prefix]
-  )
+  genus <- tax_df$Genus
+  species <- tax_df$Species
+  species_names <- species[!is.na(genus) & !is.na(species)]
 
   tibble(
     Marker = m,

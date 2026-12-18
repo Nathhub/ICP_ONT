@@ -11,12 +11,11 @@ format:
 execute:
   freeze: false
   cache: false
-  echo: true
+  echo: false
   warning: false
   message: false
 params:
   exclude_markers: [MiFish]
-  exclude_incertae_sedis: true
   export_supplementary: false
 ---
 
@@ -24,9 +23,15 @@ params:
 #| label: setup
 
 library(phyloseq)
-library(tidyverse)
+library(ggplot2)
+library(dplyr)
+library(tidyr)
+library(purrr)
+library(forcats)
 library(vegan)
-source("R/taxonomy_helpers.R", local = TRUE)
+if (!isTRUE(params$exclude_incertae_sedis) || isTRUE(params$export_supplementary)) {
+  source("R/taxonomy_helpers.R", local = TRUE)
+}
 
 ps_illumina <- readRDS("data/illumina/phyloseq_objects.rds")
 ps_nanopore <- readRDS("data/nanopore/phyloseq_objects.rds")
@@ -63,6 +68,10 @@ markers <- setdiff(marker_order, unlist(params$exclude_markers))
 stopifnot(length(markers) > 0L,
           all(markers %in% names(ps_illumina)),
           all(markers %in% names(ps_nanopore)))
+# Subsetting the list can drop its placeholder metadata.
+blocked <- intersect(markers, attr(ps_nanopore, "placeholder_markers"))
+if (length(blocked)) stop("ONT export contains a placeholder for ", paste(blocked, collapse = ", "),
+                          ". Supply independent ONT data before including it.")
 ps_illumina <- ps_illumina[markers]
 ps_nanopore <- ps_nanopore[markers]
 
@@ -80,105 +89,75 @@ for (m in markers) {
 rm(ill, ont)
 ```
 
-This report compares the performance of Illumina and Oxford Nanopore short-amplicon metabarcoding across molecular markers, from taxonomic assignment and biodiversity recovery to agreement in sample-level diversity and community composition. The comparison concerns the complete sequencing and bioinformatic workflows, not sequencing technology alone.
+We compared the taxa detected by Illumina and Oxford Nanopore and asked whether the two workflows recovered similar diversity patterns along the JC269 transect.
 
-## Dataset preparation and harmonisation
+## Dataset preparation and sample pairing
 
-Both platform reports use the same taxonomy rules before export. Sample IDs and rank order are checked here. Control aliases are used to separate controls from environmental samples and do not establish that the controls are physically equivalent. Species comparisons use harmonised names. PR2 genus groups remain distinct. The sensitivity option restores unresolved *incertae sedis* labels from the saved source tables.
+We matched `r length(environmental_samples)` environmental samples by identifier and checked taxonomic ranks across workflows. We excluded the `r length(control_samples)` controls and features found only in controls. Features also detected in environmental samples were retained.
 
 ```{r}
 #| label: harmonise-datasets
 
-harmonise_sample_names <- function(ps) {
-  old_names <- sample_names(ps)
-  new_names <- case_when(
-    grepl("Extract-ctrl|filter_control", old_names) ~ "Extract-ctrl",
-    grepl("NTC|negative_control", old_names) ~ "NTC",
-    TRUE ~ str_extract(old_names, "sample[0-9]+")
-  )
-  stopifnot(!anyNA(new_names), !anyDuplicated(new_names),
-            setequal(new_names, expected_samples))
-  sample_names(ps) <- new_names
-  ps
-}
-
-# Reconstruct the optional sensitivity analysis from the matching source rows.
-restore_incertae <- function(ps, marker, platform) {
-  labels <- readRDS(file.path("data", tolower(platform),
-                              paste0(marker, "_labels.rds")))
-  ids <- taxa_names(ps)
-  stopifnot(all(ids %in% rownames(labels$original)))
-  tax <- normalise_taxonomy(labels$original[ids, , drop=FALSE], marker,
-                            exclude_incertae=FALSE)
-  tax_table(ps) <- tax_table(tax)
-  ps
+standardise_sample_ids <- function(ids, context) {
+  extraction <- grepl("Extract-ctrl|filter_control", ids)
+  negative <- grepl("NTC|negative_control", ids)
+  hits <- regmatches(ids, gregexpr("sample[0-9]+", ids))
+  ambiguous <- lengths(hits) + extraction + negative != 1L
+  if (any(ambiguous)) stop(context, " has unrecognised or ambiguous IDs: ",
+                           paste(ids[ambiguous], collapse = ", "))
+  out <- ids
+  out[lengths(hits) == 1L] <- unlist(hits, use.names = FALSE)
+  out[extraction] <- "Extract-ctrl"
+  out[negative] <- "NTC"
+  if (anyDuplicated(out) || !setequal(out, expected_samples)) {
+    stop(context, " sample mismatch. Missing: ", toString(setdiff(expected_samples, out)),
+         ". Unexpected: ", toString(setdiff(out, expected_samples)),
+         ". Duplicates: ", toString(unique(out[duplicated(out)])))
+  }
+  out
 }
 
 prepare_platform <- function(objects, platform) {
-  imap(objects, function(ps, m) {
-    ps <- harmonise_sample_names(ps)
-    stopifnot(identical(rank_names(ps), ranks))
-    if (!params$exclude_incertae_sedis) ps <- restore_incertae(ps, m, platform)
+  imap(objects, function(ps, marker) {
+    context <- paste(platform, marker)
+    if (!identical(rank_names(ps), ranks)) stop(context, " has unexpected ranks or rank order.")
+    sample_names(ps) <- standardise_sample_ids(sample_names(ps), context)
     ps
-  })
-}
-
-# Optional ITS diagnostic uses the original label-cleaning rule so that the
-# Incertae sedis categories remain visible in the exported audit.
-its_audit <- NULL
-if (isTRUE(params$export_supplementary) && "ITS" %in% markers) {
-  its_audit <- imap_dfr(list(Illumina = ps_illumina[["ITS"]],
-                             Nanopore = ps_nanopore[["ITS"]]), function(ps, platform) {
-    ps <- harmonise_sample_names(ps)
-    ps <- prune_samples(environmental_samples, ps)
-    ps <- prune_taxa(taxa_sums(ps) > 0, ps)
-    ps <- restore_incertae(ps, "ITS", platform)
-    tax <- as.data.frame(as(tax_table(ps), "matrix"))
-    tax$Reads <- taxa_sums(ps)[rownames(tax)]
-    tax %>%
-      mutate(Classification = case_when(
-        is.na(Genus) ~ "Unassigned",
-        grepl("Fungi[ _]gen[ _]Incertae[ _]sedis", Genus, ignore.case = TRUE) ~ "Fungi Incertae sedis",
-        grepl("Incertae[ _]sedis", Genus, ignore.case = TRUE) ~ "Other unresolved",
-        TRUE ~ "Genus assigned")) %>%
-      group_by(Classification) %>%
-      summarise(Sequence_variants = n(), Reads = sum(Reads), .groups = "drop") %>%
-      mutate(Platform = platform,
-             Percentage_variants = 100 * Sequence_variants / sum(Sequence_variants),
-             Percentage_reads = 100 * Reads / sum(Reads), .before = 1)
   })
 }
 
 ps_illumina <- prepare_platform(ps_illumina, "Illumina")
 ps_nanopore <- prepare_platform(ps_nanopore, "Nanopore")
+```
 
-for (m in markers) {
-  stopifnot(setequal(sample_names(ps_illumina[[m]]), expected_samples),
-            setequal(sample_names(ps_nanopore[[m]]), expected_samples),
-            identical(rank_names(ps_illumina[[m]]), rank_names(ps_nanopore[[m]])))
-}
+```{r}
+#| label: separate-controls
 
-# Separate controls and remove variants absent from the environmental samples.
 get_environmental <- function(ps) {
   ps <- prune_samples(environmental_samples, ps)
   prune_taxa(taxa_sums(ps) > 0, ps)
 }
+
 ps_illumina_env <- map(ps_illumina, get_environmental)
 ps_nanopore_env <- map(ps_nanopore, get_environmental)
 ps_illumina_ctrl <- map(ps_illumina, ~ prune_samples(control_samples, .x))
 ps_nanopore_ctrl <- map(ps_nanopore, ~ prune_samples(control_samples, .x))
-
-# Named lists used throughout the comparison; no further imports are needed.
 platform_data <- list(Illumina = ps_illumina_env, Nanopore = ps_nanopore_env)
+```
+
+```{r}
+#| label: comparison-helpers
 
 # Use the same sample and taxon alignment in downstream calculations.
 get_counts <- function(ps) {
   mat <- as(otu_table(ps), "matrix")
   if (!taxa_are_rows(ps)) mat <- t(mat)
-  stopifnot(setequal(rownames(mat), rownames(as(tax_table(ps), "matrix"))),
+  stopifnot(!anyDuplicated(colnames(mat)), all(colnames(mat) %in% expected_samples),
+            setequal(rownames(mat), rownames(as(tax_table(ps), "matrix"))),
             setequal(colnames(mat), sample_names(ps)),
             all(is.finite(mat)), all(mat >= 0))
-  mat
+  # Pair columns by sample identifier, irrespective of phyloseq storage order.
+  mat[, expected_samples[expected_samples %in% colnames(mat)], drop = FALSE]
 }
 get_taxonomy <- function(ps, mat) {
   as(tax_table(ps), "matrix")[rownames(mat), , drop = FALSE]
@@ -199,58 +178,179 @@ aggregate_taxonomic_counts <- function(ps, rank) {
 }
 ```
 
-The comparison uses `r length(environmental_samples)` environmental samples and `r length(control_samples)` controls per marker. Controls are retained separately; only variants with non-zero abundance in environmental samples contribute to the biodiversity comparisons. The dataset summary below therefore distinguishes environmental read yield from the original input objects. Control-based contaminant filtering is not performed in this comparison and should be documented in the upstream processing reports.
+`r if (length(params$exclude_markers)) paste0("We excluded ", paste(params$exclude_markers, collapse = ", "), ". ", if ("MiFish" %in% params$exclude_markers) "The ONT export currently uses an Illumina placeholder for MiFish.")`
 
-`r if (length(params$exclude_markers)) paste0("Excluded from the comparative analyses: ", paste(params$exclude_markers, collapse = ", "), ". MiFish is excluded by default because its independent Nanopore dataset was not available in the original report.") else "All planned markers are included; independent datasets are required for each platform."`
+The comparison uses the harmonised taxonomy exported by each workflow. PR2 genus groups remain distinct. Paired samples allow both workflows to be compared using the same environmental material, although the effects of sequencing technology cannot be separated from those of bioinformatic processing.
 
-`r if (params$exclude_incertae_sedis) "Incertae sedis labels at genus and species level are treated as unresolved rather than as named taxa." else "Incertae sedis labels are retained for comparability with the original exploratory analysis."`
+## Sequencing yield and taxonomic resolution
+
+@tbl-dataset-summary compares retained reads, observed sequence features and assignment success across environmental samples.
+
+```{r}
+#| label: dataset-overview
+#| results: hide
+
+# Calculate assignment once for the opening table and the following rank profile.
+summarise_export <- function(ps, marker, platform) {
+  mat <- get_counts(ps)
+  stopifnot(identical(colnames(mat), environmental_samples))
+  tax <- get_taxonomy(ps, mat)
+  reads <- rowSums(mat)
+  depth <- colSums(mat)
+  total <- sum(reads)
+  if (total == 0) stop("No environmental reads for ", platform, " ", marker)
+  observed <- reads > 0
+  resolved <- !is.na(tax[, ranks, drop = FALSE])
+  assigned_by_sample <- crossprod(resolved * 1, mat)
+  assigned <- unname(rowSums(assigned_by_sample))
+  pct <- 100 * assigned / total
+  n_assigned <- unname(colSums(resolved[observed, , drop = FALSE]))
+  sample_pct <- 100 * sweep(assigned_by_sample, 2, ifelse(depth > 0, depth, NA_real_), "/")
+  stopifnot(all(assigned == vapply(ranks, function(r) sum(reads[!is.na(tax[, r])]), numeric(1))),
+            all(assigned_by_sample <= rep(depth, each = length(ranks))),
+            identical(colnames(sample_pct), environmental_samples))
+  list(
+    overview = data.frame(
+      Marker = marker, Platform = platform, Samples = length(depth),
+      Total_reads = total, Median_reads = median(depth),
+      Unit = if (platform == "Illumina") "ASVs" else "OTUs",
+      Features = sum(reads > 0), Genus_pct = pct[match("Genus", ranks)],
+      Species_pct = pct[match("Species", ranks)]),
+    assignment = data.frame(
+      Marker = marker, Platform = platform, Rank = ranks, Total_reads = total,
+      Assigned_reads = assigned, Unassigned_reads = total - assigned,
+      Percentage_assigned = pct),
+    features = data.frame(
+      Marker = marker, Platform = platform, Rank = ranks, Total_features = sum(observed),
+      Assigned_features = n_assigned, Unassigned_features = sum(observed) - n_assigned,
+      Percentage_assigned = 100 * n_assigned / sum(observed)),
+    sample_pct = sample_pct,
+    depth = depth
+  )
+}
+
+overview_data <- lapply(markers, function(m) {
+  ill <- summarise_export(platform_data$Illumina[[m]], m, "Illumina")
+  ont <- summarise_export(platform_data$Nanopore[[m]], m, "Nanopore")
+  list(
+    overview = rbind(ill$overview, ont$overview),
+    assignment = rbind(ill$assignment, ont$assignment),
+    features = rbind(ill$features, ont$features),
+    assignment_pairs = data.frame(
+      Marker = m, Sample = rep(environmental_samples, each = length(ranks)),
+      Rank = rep(ranks, length(environmental_samples)),
+      Illumina_pct = as.vector(ill$sample_pct), Nanopore_pct = as.vector(ont$sample_pct),
+      Delta_pp = as.vector(ont$sample_pct - ill$sample_pct)),
+    paired = data.frame(Marker = m, Sample = environmental_samples,
+                        Illumina = unname(ill$depth), Nanopore = unname(ont$depth),
+                        Difference = unname(ont$depth - ill$depth)),
+    # Preserve the original supplementary dataset_summary.csv schema.
+    legacy = data.frame(Marker = m, Samples = length(environmental_samples),
+                        Illumina_ASVs = ill$overview$Features, Nanopore_OTUs = ont$overview$Features,
+                        Illumina_reads = ill$overview$Total_reads, Nanopore_reads = ont$overview$Total_reads)
+  )
+})
+workflow_overview <- bind_rows(map(overview_data, "overview"))
+read_assignment <- bind_rows(map(overview_data, "assignment"))
+paired_yield <- bind_rows(map(overview_data, "paired"))
+summary_ps <- bind_rows(map(overview_data, "legacy"))
+feature_assignment <- bind_rows(map(overview_data, "features"))
+assignment_pairs <- bind_rows(map(overview_data, "assignment_pairs"))
+rm(overview_data)
+
+yield_summary <- paired_yield %>%
+  group_by(Marker) %>%
+  summarise(Pairs = n(), Nanopore_higher = sum(Difference > 0),
+            Illumina_higher = sum(Difference < 0), Tied = sum(Difference == 0),
+            Median_difference = median(Difference),
+            Q1 = quantile(Difference, 0.25), Q3 = quantile(Difference, 0.75),
+            .groups = "drop") %>%
+  arrange(match(Marker, markers))
+stopifnot(all(yield_summary$Pairs == length(environmental_samples)),
+          all(read_assignment$Assigned_reads + read_assignment$Unassigned_reads ==
+              read_assignment$Total_reads))
+```
 
 ```{r}
 #| label: tbl-dataset-summary
-#| tbl-cap: "Environmental samples, observed sequence variants and retained reads. ASVs and OTUs represent different sequence-processing units and are not directly equivalent."
+#| tbl-cap: "Retained reads, observed features and percentage of all retained reads assigned at each of two ranks. Percentages pool samples within each marker and workflow."
+#| echo: false
 
-summary_ps <- map_dfr(markers, function(m) {
-  ill <- ps_illumina_env[[m]]
-  ont <- ps_nanopore_env[[m]]
-  tibble(Marker = m, Samples = nsamples(ill),
-         Illumina_ASVs = ntaxa(ill), Nanopore_OTUs = ntaxa(ont),
-         Illumina_reads = sum(sample_sums(ill)),
-         Nanopore_reads = sum(sample_sums(ont)))
-})
-knitr::kable(summary_ps, format.args = list(big.mark = ","),
-             col.names = c("Marker", "Samples", "Illumina ASVs", "Nanopore OTUs",
-                           "Illumina reads", "Nanopore reads"))
+format_pct <- function(x) ifelse(x > 0 & x < 0.1, "<0.1%", sprintf("%.1f%%", x))
+workflow_overview %>%
+  transmute(Marker, Workflow = Platform,
+            Reads = scales::comma(Total_reads, accuracy = 1),
+            Median = scales::comma(Median_reads, accuracy = if (any(Median_reads %% 1 != 0)) 0.5 else 1),
+            Features = paste(scales::comma(Features, accuracy = 1), Unit),
+            Genus = format_pct(Genus_pct), Species = format_pct(Species_pct)) %>%
+  knitr::kable(align = c("l","l","r","r","r","r","r"),
+               col.names = c("Marker", "Workflow", "Total reads", "Median per sample",
+                             "Features", "Genus", "Species"))
 ```
+
+```{r}
+#| label: fig-paired-yield
+#| fig-cap: "Difference in retained reads for each matched sample. Dots to the left of zero indicate more Illumina reads and dots to the right indicate more Nanopore reads. Diamonds mark medians and horizontal lines span the middle 50% of differences."
+#| fig-width: 8.5
+#| fig-height: 4.1
+#| fig-alt: "Paired read differences by marker, centred on equal read depth and summarised by the median and interquartile range."
+
+paired_yield %>%
+  mutate(Higher = case_when(Difference > 0 ~ "Nanopore", Difference < 0 ~ "Illumina",
+                            TRUE ~ "Equal")) %>%
+  ggplot(aes(y = Marker)) +
+  geom_vline(xintercept = 0, colour = "grey40", linetype = 2) +
+  geom_point(aes(x = Difference, colour = Higher), size = 2, alpha = 0.7,
+             position = position_jitter(width = 0, height = 0.19, seed = 10401)) +
+  geom_segment(data = yield_summary, aes(x = Q1, xend = Q3, yend = Marker),
+               linewidth = 1, colour = "grey15") +
+  geom_point(data = yield_summary, aes(x = Median_difference), shape = 23,
+             size = 3.2, stroke = 0.9, fill = "white", colour = "grey15") +
+  scale_colour_manual(values = c(platform_colours, Equal = "grey50")) +
+  scale_y_discrete(limits = rev(markers)) +
+  scale_x_continuous(labels = scales::label_comma(),
+                     limits = function(x) c(-1, 1) * max(1, abs(x))) +
+  labs(x = "Retained reads per sample (Nanopore minus Illumina)", y = NULL,
+       colour = "Higher read count") +
+  report_theme + theme(panel.grid.major.y = element_blank())
+```
+
+Illumina generally retained more reads for 16S, 18S and ITS. Nanopore retained more reads in just over half of the COI and rbcL sample pairs, yet Illumina recovered more sequence features for all five markers. Differences in read quality and in how the workflows infer ASVs or reconstruct consensus OTUs mean that a higher feature count alone cannot establish that a workflow detected more taxa.
 
 ## Taxonomic assignment success
 
-The proportion of retained environmental reads assigned at each taxonomic rank was calculated for each marker and platform, using all retained reads (including unassigned reads) as the denominator. This read-weighted measure describes assignment success, not the accuracy of the assigned taxonomy. Ranks are assessed independently, so assignment percentages need not decrease monotonically when higher ranks are missing.
+For each marker and workflow, we calculated the percentage of all retained environmental reads assigned at each taxonomic rank.
+
+```{r}
+#| label: assignment-contrasts
+#| include: false
+
+# Preserve the existing Illumina-minus-Nanopore convention for the original CSV.
+assignment_differences <- read_assignment %>%
+  select(Marker, Rank, Platform, Percentage_assigned) %>%
+  pivot_wider(names_from = Platform, values_from = Percentage_assigned) %>%
+  mutate(Difference_pp = Illumina - Nanopore)
+
+
+genus_gap <- assignment_differences %>%
+  filter(Rank == "Genus") %>%
+  {setNames(abs(.$Difference_pp), .$Marker)}
+
+assignment_note <- if (all(c("16S", "rbcL", "18S") %in% names(genus_gap))) {
+  sprintf("At genus level, the workflows differed by %.2f percentage points for 16S, %.2f for rbcL and %.2f for 18S.",
+          genus_gap["16S"], genus_gap["rbcL"], genus_gap["18S"])
+} else {
+  sprintf("At genus level, the largest difference between workflows was %.2f percentage points for %s.",
+          max(genus_gap), names(which.max(genus_gap)))
+}
+```
 
 ```{r}
 #| label: fig-read-assignment
 #| fig-cap: "Percentage of environmental reads assigned at each taxonomic rank by sequencing workflow."
+#| echo: false
 #| fig-width: 9
 #| fig-height: 5
-
-calculate_read_assignment <- function(ps) {
-  mat <- get_counts(ps)
-  tax <- get_taxonomy(ps, mat)
-  reads <- rowSums(mat)
-  total_reads <- sum(reads)
-  stopifnot(total_reads > 0)
-  map_dfr(ranks, function(rank) {
-    assigned_reads <- sum(reads[!is.na(tax[, rank])])
-    tibble(Rank = rank, Total_reads = total_reads,
-           Assigned_reads = assigned_reads, Unassigned_reads = total_reads - assigned_reads,
-           Percentage_assigned = 100 * assigned_reads / total_reads)
-  })
-}
-
-read_assignment <- imap_dfr(platform_data, function(objects, platform) {
-  imap_dfr(objects, function(ps, m) {
-    calculate_read_assignment(ps) %>% mutate(Marker = m, Platform = platform, .before = 1)
-  })
-})
 
 read_assignment %>%
   mutate(Rank = rank_factor(Rank), Marker = marker_factor(Marker),
@@ -264,28 +364,15 @@ read_assignment %>%
   theme(axis.text.x = element_text(angle = 45, hjust = 1))
 ```
 
-```{r}
-#| label: assignment-interpretation
-#| include: false
-
-assignment_differences <- read_assignment %>%
-  select(Marker, Rank, Platform, Percentage_assigned) %>%
-  pivot_wider(names_from = Platform, values_from = Percentage_assigned) %>%
-  mutate(Difference_pp = Illumina - Nanopore)
-assignment_largest_gap <- assignment_differences %>% slice_max(abs(Difference_pp), n = 1, with_ties = FALSE)
-```
-
-The largest absolute difference in assignment success is observed for `r assignment_largest_gap$Marker` at `r tolower(assignment_largest_gap$Rank)` level (`r round(abs(assignment_largest_gap$Difference_pp), 1)` percentage points; `r if (assignment_largest_gap$Difference_pp > 0) "higher for Illumina" else if (assignment_largest_gap$Difference_pp < 0) "higher for Nanopore" else "no difference"`). Differences in assignment success should be considered when comparing richness and community composition.
+`r assignment_note` Similar assignment rates can arise when a few abundant genera account for most reads, even if the workflows detect different sets of less abundant genera.
 
 ## Taxonomic richness and overlap
 
-Taxonomic inventories were compared across all ranks using only labels observed in environmental samples. Shared and platform-exclusive taxa were identified from the intersection and differences of the two inventories. The analysis describes pooled richness across samples, rather than sample-level richness or agreement in detection within individual samples. As in the original analysis, taxonomic identities are matched by their harmonised labels at the selected rank; a shared label does not independently validate a taxonomic assignment.
+For each marker and taxonomic rank, we pooled detections across the `r length(environmental_samples)` environmental samples and counted taxa detected by both workflows or by either workflow alone.
 
 ```{r}
-#| label: fig-taxonomic-overlap
-#| fig-cap: "Pooled taxonomic richness by marker and rank, partitioned into shared and platform-exclusive taxa. Free y-axis scales accommodate differences in richness among markers."
-#| fig-width: 9
-#| fig-height: 5.5
+#| label: calculate-taxonomic-overlap
+#| include: false
 
 extract_unique_taxa <- function(ps, rank) {
   x <- as(tax_table(ps), "matrix")[, rank]
@@ -321,6 +408,31 @@ taxonomic_overlap <- taxonomic_overlap_details %>%
          Marker = marker_factor(Marker), Rank = rank_factor(Rank)) %>%
   arrange(Marker, Rank)
 
+stopifnot(all(taxonomic_overlap$Shared + taxonomic_overlap$Illumina_only == taxonomic_overlap$Illumina),
+          all(taxonomic_overlap$Shared + taxonomic_overlap$Nanopore_only == taxonomic_overlap$Nanopore))
+
+# Use the Nanopore inventory as the denominator for the subset question.
+overlap_note <- local({
+  x <- subset(taxonomic_overlap, Nanopore > 0)
+  n <- nrow(x)
+  k <- sum(x$Shared > x$Nanopore_only & x$Illumina > x$Nanopore)
+  if (!n) {
+    "No taxonomic labels were available for Nanopore."
+  } else if (k > n / 2) {
+    sprintf("In %d of %d comparisons, Nanopore recovered fewer taxa, most of which were also detected by Illumina.", k, n)
+  } else {
+    sprintf("Illumina also detected more than half of the taxa recorded by Nanopore in %d of %d marker–rank combinations.", sum(x$Shared > x$Nanopore_only), n)
+  }
+})
+```
+
+```{r}
+#| label: fig-taxonomic-overlap
+#| echo: false
+#| fig-cap: "Pooled taxonomic richness by marker and rank. Each bar counts shared taxa once. The vertical scale varies among markers."
+#| fig-width: 9
+#| fig-height: 5.5
+
 taxonomic_overlap %>%
   pivot_longer(c(Illumina_only, Shared, Nanopore_only),
                names_to = "Detection", values_to = "Richness") %>%
@@ -334,25 +446,15 @@ taxonomic_overlap %>%
   report_theme + theme(axis.text.x = element_text(angle = 45, hjust = 1))
 ```
 
-```{r}
-#| label: tbl-species-overlap
-#| tbl-cap: "Species-level pooled taxonomic richness and overlap. Recovery is the proportion of Illumina species also detected by Nanopore; Jaccard is the intersection divided by the union."
+`r overlap_note` Where the Nanopore inventory largely overlaps with a broader Illumina inventory, switching from Illumina to Nanopore could produce an apparent decline in richness even if the community remained unchanged.
 
-taxonomic_overlap %>%
-  filter(Rank == "Species") %>%
-  select(Marker, Illumina, Nanopore, Shared, Illumina_only, Nanopore_only,
-         Illumina_recovered_by_ONT, Jaccard) %>%
-  knitr::kable(digits = 2, col.names = c("Marker", "Illumina", "Nanopore", "Shared",
-             "Illumina only", "Nanopore only", "Recovery (%)", "Jaccard"))
-```
+## Are taxa detected only by Illumina less abundant or less widespread?
 
-## Factors influencing taxon detection
-
-To determine whether taxa missed by Nanopore are predominantly rare or infrequently detected, genus- and species-level taxa were characterised using their mean sample-level relative read abundance and prevalence in Illumina. Relative abundances use all retained reads per sample as the denominator; prevalence is the proportion of samples with non-zero total read depth in which a taxon is detected. Shared taxa and Illumina-exclusive taxa are compared. This is conditional on Illumina detection and does not establish that Illumina is a ground truth.
+For each taxon detected by Illumina, we compared its mean share of reads and the percentage of samples in which it occurred. Both measures include non-detections in samples with retained reads. Shared taxa were detected somewhere along the transect by both workflows.
 
 ```{r}
 #| label: fig-abundance-prevalence
-#| fig-cap: "Mean relative read abundance (log10 of percent) and prevalence (%) in Illumina for shared and Illumina-exclusive taxa. Each distribution represents pooled taxonomic identities, not individual samples."
+#| fig-cap: "Illumina read abundance and prevalence for shared taxa and those detected only by Illumina. Each observation represents a taxon. Abundance is shown as log10 of the percentage of reads."
 #| fig-width: 10
 #| fig-height: 7
 
@@ -400,41 +502,6 @@ taxon_detection_metrics %>%
   theme(axis.text.x = element_blank(), axis.ticks.x = element_blank())
 ```
 
-### Probability of recovery by Nanopore
-
-Marker- and rank-specific binomial logistic regressions relate pooled Nanopore detection (shared versus Illumina-exclusive) to log-transformed mean relative read abundance in Illumina. Curves are descriptive and conditional on the taxa observed by Illumina. They are not detection limits or estimates of absolute organismal abundance.
-
-```{r}
-#| label: fig-detection-probability
-#| fig-cap: "Estimated probability of recovery by Nanopore as a function of mean Illumina relative read abundance. Shading indicates approximate 95% confidence intervals. Models are fitted only where both detection outcomes and varying abundance are available."
-#| fig-width: 9
-#| fig-height: 4.5
-
-detection_model_data <- taxon_detection_metrics %>%
-  mutate(Detected_by_ONT = as.integer(Detection == "Shared"),
-         Rank = rank_factor(Rank), Marker = marker_factor(Marker),
-         Log_abundance = log10(Mean_relative_abundance)) %>%
-  filter(is.finite(Log_abundance)) %>%
-  group_by(Marker, Rank) %>%
-  filter(n_distinct(Detected_by_ONT) == 2L, n_distinct(Log_abundance) > 1L) %>%
-  ungroup()
-
-if (nrow(detection_model_data) > 0) {
-  ggplot(detection_model_data, aes(Log_abundance, Detected_by_ONT,
-                                  colour = Marker, fill = Marker)) +
-    geom_smooth(method = "glm", method.args = list(family = binomial()),
-                formula = y ~ x, se = TRUE, alpha = 0.12, linewidth = 0.9) +
-    facet_wrap(~ Rank, nrow = 1) +
-    scale_colour_manual(values = marker_colours) + scale_fill_manual(values = marker_colours) +
-    scale_x_continuous(labels = function(x) paste0(format(10^x, scientific = TRUE, trim = TRUE), "%")) +
-    scale_y_continuous(labels = scales::label_percent()) +
-    labs(x = "Mean relative abundance in Illumina (log scale)",
-         y = "Probability of recovery by Nanopore", colour = NULL, fill = NULL) + report_theme
-} else {
-  cat("No marker/rank combination has both detection outcomes and variable abundance.")
-}
-```
-
 ```{r}
 #| label: detection-summary
 #| include: false
@@ -453,11 +520,11 @@ detection_comparison <- inner_join(
 )
 ```
 
-`r if (nrow(detection_comparison)) paste0("Shared taxa have a higher median relative abundance in ", sum(detection_comparison$Median_relative_abundance_shared > detection_comparison$Median_relative_abundance_exclusive), " of ", nrow(detection_comparison), " comparable marker/rank combinations, and a higher median prevalence in ", sum(detection_comparison$Median_prevalence_shared > detection_comparison$Median_prevalence_exclusive), ".") else "No marker/rank combination contains both shared and Illumina-exclusive taxa."` Lower abundance and prevalence among Illumina-exclusive taxa indicate that differences in pooled richness are disproportionately associated with rare or infrequently observed taxonomic labels. Marker-specific classification differences may also contribute.
+`r if (nrow(detection_comparison)) with(detection_comparison, sprintf("Of %d marker and rank combinations with both groups, shared taxa had higher median relative abundance in %d and higher median prevalence in %d.", nrow(detection_comparison), sum(Median_relative_abundance_shared > Median_relative_abundance_exclusive), sum(Median_prevalence_shared > Median_prevalence_exclusive))) else "No comparison contained both groups of taxa."` For taxa that contribute few Illumina reads or occur in few samples, a Nanopore non-detection provides limited evidence of absence.
 
-## Influence of sequencing depth on richness
+## Richness at matched sequencing depth
 
-For genus and species, reads were aggregated by taxonomic label and samples paired by identifier. Pairs lacking assigned reads in either workflow at the selected rank were excluded from sample-level analyses. Expected richness was calculated at the minimum number of assigned reads within each sample pair using analytical rarefaction (`vegan::rarefy`). This standardises usable sequencing depth at the selected rank, not total sequencing effort or sequencing coverage. The same matched community matrices are reused for alpha and beta diversity.
+For each sample pair, we used analytical rarefaction to estimate richness at the smaller of the two assigned read counts. From here onwards, comparisons at each rank include only pairs with assigned reads in both workflows.
 
 ```{r}
 #| label: prepare-community-matrices
@@ -500,11 +567,9 @@ pair_counts <- map_communities(function(x, m, rank) {
 })
 ```
 
-`r if (all(pair_counts$Excluded_pairs == 0)) "All environmental sample pairs contained assigned reads at both ranks for all included markers." else paste0("The number of retained pairs ranges from ", min(pair_counts$N), " to ", max(pair_counts$N), "; sample-pair counts are reported in the statistical summary.")`
-
 ```{r}
 #| label: fig-paired-rarefaction
-#| fig-cap: "Observed and depth-standardised genus and species richness across paired environmental samples. Rarefaction uses the smaller number of taxonomically assigned reads within each pair."
+#| fig-cap: "Observed and expected richness at matched read depth. The panels show the number of sample pairs retained at each rank. Vertical scales vary by panel."
 #| fig-width: 10
 #| fig-height: 5
 
@@ -512,6 +577,7 @@ rarefy_per_sample <- function(mat, depths) {
   stopifnot(nrow(mat) == length(depths), all(depths <= rowSums(mat)), all(depths > 0))
   vapply(seq_len(nrow(mat)), function(i) {
     counts <- mat[i, , drop = FALSE]
+    if (ncol(counts) == 1L) return(1)
     if (depths[i] == sum(counts)) return(as.numeric(sum(counts > 0)))
     as.numeric(vegan::rarefy(counts, sample = depths[i]))
   }, numeric(1))
@@ -528,6 +594,7 @@ rarefied_richness <- map_communities(function(x, m, rank) {
 })
 
 rarefied_richness %>%
+  left_join(select(pair_counts, Marker, Rank, N), by = c("Marker", "Rank")) %>%
   pivot_longer(c(Illumina_observed, Nanopore_observed, Illumina_rarefied, Nanopore_rarefied),
                names_to = c("Platform", "Standardisation"), names_sep = "_", values_to = "Richness") %>%
   mutate(Marker = marker_factor(Marker), Rank = rank_factor(Rank), Platform = platform_factor(Platform),
@@ -535,20 +602,19 @@ rarefied_richness %>%
                                   labels = c("Observed", "Rarefied"))) %>%
   ggplot(aes(Standardisation, Richness, fill = Platform)) +
   geom_boxplot(position = position_dodge(width = 0.8), width = 0.7) +
-  facet_wrap(~ Rank + Marker, scales = "free_y", ncol = length(markers)) +
+  facet_wrap(~ Rank + Marker + N, scales = "free_y", ncol = length(markers),
+             labeller = function(labels) list(paste(labels$Marker, labels$Rank),
+                                              paste0("n = ", labels$N))) +
   scale_fill_manual(values = platform_colours) +
   labs(x = NULL, y = "Taxonomic richness", fill = NULL) + report_theme +
   theme(axis.text.x = element_text(angle = 35, hjust = 1))
 ```
 
-### Statistical comparison of depth-standardised richness
-
-Paired Wilcoxon signed-rank tests assess differences in rarefied richness. P-values are adjusted across all marker/rank comparisons using the Benjamini–Hochberg procedure. The median paired richness ratio (Nanopore/Illumina) quantifies the magnitude and direction of the difference. Non-significant differences do not establish equivalence. Inference assumes independent sample pairs; spatial dependence could affect the nominal p-values.
-
 ```{r}
-#| label: tbl-richness-tests
-#| tbl-cap: "Comparison of paired rarefied richness. Difference = Nanopore minus Illumina; ratio = median of paired Nanopore/Illumina richness ratios, expressed as a percentage."
+#| label: richness-tests
+#| include: false
 
+# Paired signed-rank tests are exploratory because samples may be spatially dependent.
 paired_wilcox <- function(ill, ont) {
   if (length(ill) < 2L) return(NA_real_)
   if (all(ill == ont)) return(1)
@@ -566,38 +632,21 @@ richness_tests <- rarefied_richness %>%
   mutate(Adjusted_p = p.adjust(P_value, method = "BH"), Marker = marker_factor(Marker),
          Rank = rank_factor(Rank)) %>% arrange(Marker, Rank)
 
-pair_counts %>%
-  mutate(Marker = marker_factor(Marker), Rank = rank_factor(Rank)) %>%
-  select(Marker, Rank, N) %>%
-  left_join(select(richness_tests, -N), by = c("Marker", "Rank")) %>%
-  mutate(Adjusted_p = format.pval(Adjusted_p, digits = 2, eps = 0.0001)) %>%
-  select(Marker, Rank, N, Median_Illumina, Median_Nanopore, Median_difference,
-         Relative_richness, Spearman_rho, Adjusted_p) %>%
-  knitr::kable(digits = 2, col.names = c("Marker", "Rank", "Pairs", "Illumina median",
-    "Nanopore median", "Paired difference", "Ratio (%)", "Spearman rho", "BH-adjusted p"))
-```
-
-```{r}
-#| label: richness-interpretation
-#| include: false
-
 richness_depth_summary <- rarefied_richness %>%
   group_by(Marker, Rank) %>%
   summarise(Observed_ratio = median(100 * Nanopore_observed / Illumina_observed),
             Rarefied_ratio = median(100 * Nanopore_rarefied / Illumina_rarefied), .groups = "drop")
 ```
 
-`r if (nrow(richness_tests)) paste0("Across the analysed marker/rank combinations, the median paired richness ratio after standardisation ranges from ", round(min(richness_tests$Relative_richness), 1), "% to ", round(max(richness_tests$Relative_richness), 1), "%. ") else "No valid pairs are available for richness comparison. "` Persistent differences after standardisation suggest that the number of assigned reads alone cannot explain differences in richness. The sample-level comparison must be distinguished from pooled taxonomic inventories, which also reflect how consistently taxa are recovered across samples.
+`r if (nrow(richness_tests)) sprintf("After standardisation, median paired richness was lower for Nanopore in %d of %d comparisons.", sum(richness_tests$Median_difference < 0), nrow(richness_tests)) else "No sample pairs met the inclusion criteria."` Where a richness gap persists after rarefaction, differences in assigned read depth alone cannot explain it. The workflows may also differ in which taxa they resolve and classify.
 
 ## Alpha diversity
 
-Hill numbers were calculated from observed genus- and species-level abundance matrices: q0 (richness), q1 (exponential Shannon diversity) and q2 (inverse Simpson diversity). Spearman correlations quantify agreement in sample rankings; median paired ratios quantify systematic differences in diversity estimates. These metrics are calculated from observed, assigned reads, rather than rarefied data. Depth-standardised q0 is assessed separately above.
+Do differences in diversity persist when common taxa carry more weight? We calculated Hill numbers from observed assigned reads within each sample. Richness (q0) weights all taxa equally, exponential Shannon diversity (q1) gives more weight to common taxa, and inverse Simpson diversity (q2) emphasises dominant taxa.
 
 ```{r}
-#| label: fig-alpha-correlation
-#| fig-cap: "Cross-platform Spearman correlations for observed Hill numbers by marker and taxonomic rank. Grey cells indicate undefined correlations or unavailable pairs."
-#| fig-width: 8
-#| fig-height: 3.7
+#| label: alpha-data
+#| include: false
 
 alpha_diversity <- map_communities(function(x, m, rank) {
   imap_dfr(x, function(mat, platform) {
@@ -637,12 +686,12 @@ correlation_heatmap <- function(data, metric, legend_title) {
     report_theme + theme(panel.grid = element_blank(), axis.ticks = element_blank())
 }
 
-correlation_heatmap(alpha_correlations, "Diversity", "Spearman rho")
+
 ```
 
 ```{r}
 #| label: fig-alpha-ratios
-#| fig-cap: "Median paired Nanopore/Illumina Hill-number ratios. A ratio of 1 indicates equal diversity estimates; the colour scale is symmetric on the log2 scale."
+#| fig-cap: "Median paired diversity ratios (Nanopore divided by Illumina). Values below 1 indicate lower diversity with Nanopore. Grey cells indicate unavailable estimates."
 #| fig-width: 8
 #| fig-height: 3.7
 
@@ -655,20 +704,29 @@ alpha_correlations %>%
   scale_colour_manual(values = c(`TRUE` = "white", `FALSE` = "black"),
                       na.value = "black", guide = "none") +
   scale_fill_gradient2(low = "#3978B8", mid = "#F7F7F7", high = "#E39A43", midpoint = 0,
-                       name = "log2 ratio", na.value = "grey85") +
+                       name = "Ratio", labels = function(x) round(2^x, 2), na.value = "grey85") +
   facet_wrap(~ Rank, nrow = 1) + labs(x = NULL, y = NULL) + report_theme +
   theme(panel.grid = element_blank(), axis.ticks = element_blank())
 ```
 
-High correlation does not necessarily imply similar absolute diversity estimates. Agreement should be evaluated jointly using the correlations and paired ratios, with q1 and q2 providing information about increasingly dominant taxa.
+```{r}
+#| label: alpha-summary
+#| include: false
+alpha_shift <- alpha_correlations %>%
+  select(Marker, Rank, Diversity, Median_ratio) %>%
+  pivot_wider(names_from = Diversity, values_from = Median_ratio) %>%
+  filter(is.finite(q0), is.finite(q2), q0 > 0, q2 > 0)
+```
+
+`r if (nrow(alpha_shift)) with(alpha_shift, sprintf("The workflows gave more similar estimates for q2 than for richness in %d of %d comparisons, based on absolute log ratios.", sum(abs(log2(q2)) < abs(log2(q0))), nrow(alpha_shift))) else "No paired estimates were available for both q0 and q2."` Where q2 agrees more closely, switching workflows may have less effect on estimates of dominant-taxon diversity than on estimates of total richness.
 
 ## Beta diversity
 
-Community dissimilarities were calculated independently for each sequencing workflow using the same paired samples and taxonomic rank. Binary Jaccard emphasises presence/absence; Bray–Curtis uses relative read abundances; Hellinger distance is Euclidean distance after Hellinger transformation. Spearman correlations between the corresponding distance matrices quantify agreement in the ranking of sample-pair dissimilarities. These correlations are descriptive; pairwise distances are not independent observations, and agreement is not a formal test of equivalence.
+Do the workflows identify the same samples as compositionally similar? We compared the ranks of pairwise community dissimilarities using Spearman’s ρ. Jaccard uses presence and absence. Bray–Curtis uses relative read abundance, while Hellinger uses its square root.
 
 ```{r}
 #| label: fig-beta-agreement
-#| fig-cap: "Spearman correlations between Illumina and Nanopore community dissimilarities across markers and taxonomic ranks."
+#| fig-cap: "Agreement in the ranking of sample dissimilarities. Grey cells indicate insufficient pairs or constant distances. Correlations are descriptive because sample pairs share observations."
 #| fig-width: 8.5
 #| fig-height: 3.7
 
@@ -701,45 +759,129 @@ beta_correlations <- map_communities(function(x, m, rank) {
 correlation_heatmap(beta_correlations, "Metric", "Spearman rho")
 ```
 
-Differences between presence/absence and abundance-weighted agreement help establish whether the loss of rare taxa also changes the ecological patterns recovered by Nanopore. High abundance-weighted agreement would support its potential for recovering community-level variation even when complete taxonomic inventories differ.
-
-## Key findings and implications
-
 ```{r}
-#| label: key-findings-data
+#| label: synthesis
 #| include: false
+beta_comparison <- beta_correlations %>%
+  select(Marker, Rank, Metric, Spearman_rho) %>%
+  pivot_wider(names_from = Metric, values_from = Spearman_rho) %>%
+  filter(is.finite(Jaccard), is.finite(`Bray–Curtis`))
 
-species_overlap <- taxonomic_overlap %>% filter(Rank == "Species")
-shared_species_fraction <- species_overlap %>%
-  filter(Nanopore > 0) %>% pull(ONT_recovered_by_Illumina)
-strong_bray <- beta_correlations %>%
-  filter(Metric == "Bray–Curtis", !is.na(Spearman_rho)) %>%
-  group_by(Marker) %>% summarise(Min_rho = min(Spearman_rho),
-                                Ranks = n_distinct(Rank), .groups = "drop") %>%
-  filter(Ranks == length(ranks_ecology), Min_rho >= 0.8) %>% pull(Marker) %>% as.character()
+# Compare inventory containment and community agreement for the same markers.
+genus_summary <- taxonomic_overlap %>%
+  filter(Rank == "Genus", Illumina > 0, Nanopore > 0) %>%
+  inner_join(filter(beta_correlations, Rank == "Genus", Metric == "Bray–Curtis", is.finite(Spearman_rho)),
+             by = c("Marker", "Rank"))
+
+conclusion <- if (nrow(genus_summary)) {
+  with(genus_summary, sprintf(
+    "Across %d markers with comparable genus data, Nanopore recovered a median of %.1f%% of the genera recorded by Illumina. The median correlation between workflows for Bray–Curtis dissimilarity was %.2f.",
+    nrow(genus_summary), median(Illumina_recovered_by_ONT), median(Spearman_rho)))
+} else "There were too few comparable genus-level data for a joint summary."
 ```
 
-- **Taxonomic recovery:** `r if (length(shared_species_fraction)) paste0("Across markers with species assignments, ", round(min(shared_species_fraction), 1), "–", round(max(shared_species_fraction), 1), "% of Nanopore species-level labels are also detected by Illumina.") else "No Nanopore species-level labels are available for comparison."` Pooled inventories and assignment success provide complementary measures of workflow performance.
-- **Sequencing depth:** Differences in paired richness after standardisation reflect factors beyond usable read depth, potentially including sequencing errors, variant reconstruction, taxonomic classification and amplification effects.
-- **Ecological agreement:** `r if (length(strong_bray)) paste0("Bray–Curtis correlations reach at least 0.8 at both genus and species level for ", paste(strong_bray, collapse = ", "), " (descriptive threshold).") else "No marker reaches a Bray–Curtis correlation of 0.8 at both genus and species level in the current data."` Community dissimilarity agreement should be considered alongside richness and diversity bias when assessing suitability for biodiversity monitoring.
+`r if (nrow(beta_comparison)) sprintf("Agreement was higher for Bray–Curtis than for Jaccard in %d of %d comparisons.", sum(beta_comparison[["Bray–Curtis"]] > beta_comparison$Jaccard), nrow(beta_comparison)) else "No comparison supported both metrics."` A high correlation means the workflows tend to identify the same sample pairs as relatively similar or distinct. This supports comparisons of spatial patterns even when the workflows differ in the magnitude of community change.
 
+## Implications for biodiversity monitoring
+
+`r conclusion` For surveys of spatial variation, prioritise markers for which the workflows agree on which samples differ most. For inventories, check whether Nanopore consistently detects the taxa of interest before switching workflows.
+
+::: {.callout-note collapse="true"}
 ## Supplementary analyses
 
-Detailed inventories, assignment tables, abundance and prevalence summaries, sequencing-depth distributions, rarefaction curves and ITS classification diagnostics can be exported by setting `export_supplementary: true` in the document parameters. These outputs are omitted from the main report. The original RDS files are never modified.
+Set `export_supplementary: true` to export detailed results, paired sample counts, assignment diagnostics, rarefaction curves, diversity correlations and exploratory detection models. Paired Wilcoxon tests use Benjamini–Hochberg adjustment across marker and rank comparisons. Spatial dependence may affect the tests. The detection models describe associations among taxa observed by Illumina.
+:::
+
+```{r}
+#| label: its-classification-audit
+#| include: false
+
+its_audit <- NULL
+if (isTRUE(params$export_supplementary) && "ITS" %in% markers) {
+  its_audit <- imap_dfr(platform_data, function(objects, platform) {
+    ps <- objects[["ITS"]]
+    if (isTRUE(params$exclude_incertae_sedis)) ps <- restore_incertae(ps, "ITS", platform)
+    tax <- as.data.frame(as(tax_table(ps), "matrix"))
+    tax$Reads <- taxa_sums(ps)[rownames(tax)]
+    tax %>%
+      mutate(Classification = case_when(
+        is.na(Genus) ~ "Unassigned",
+        grepl("Fungi[ _]gen[ _]Incertae[ _]sedis", Genus, ignore.case = TRUE) ~ "Fungi Incertae sedis",
+        grepl("Incertae[ _]sedis", Genus, ignore.case = TRUE) ~ "Other unresolved",
+        TRUE ~ "Genus assigned")) %>%
+      group_by(Classification) %>%
+      summarise(Sequence_variants = n(), Reads = sum(Reads), .groups = "drop") %>%
+      mutate(Platform = platform,
+             Percentage_variants = 100 * Sequence_variants / sum(Sequence_variants),
+             Percentage_reads = 100 * Reads / sum(Reads), .before = 1)
+  })
+}
+```
 
 ```{r}
 #| label: supplementary-exports
 #| include: false
 
 if (isTRUE(params$export_supplementary)) {
+  assignment_summary <- assignment_pairs %>%
+    group_by(Marker, Rank) %>%
+    summarise(
+      Pairs = sum(is.finite(Delta_pp)),
+      Missing_pairs = sum(!is.finite(Delta_pp)),
+      Median_pp = median(Delta_pp, na.rm = TRUE),
+      Median_abs_pp = median(abs(Delta_pp), na.rm = TRUE),
+      Q1_pp = quantile(Delta_pp, 0.25, na.rm = TRUE, names = FALSE),
+      Q3_pp = quantile(Delta_pp, 0.75, na.rm = TRUE, names = FALSE),
+      .groups = "drop"
+    ) %>%
+    left_join(assignment_differences %>%
+                transmute(Marker, Rank, Pooled_pp = -Difference_pp),
+              by = c("Marker", "Rank")) %>%
+    arrange(match(Marker, markers), match(Rank, ranks))
+  
+  stopifnot(nrow(assignment_summary) == length(markers) * length(ranks),
+            all(assignment_summary$Pairs + assignment_summary$Missing_pairs ==
+                  length(environmental_samples)),
+            all(feature_assignment$Assigned_features <= feature_assignment$Total_features))
   out_dir <- "supplementary/illumina_vs_ont_short_harmonised"
   dir.create(out_dir, recursive = TRUE, showWarnings = FALSE)
+  # Additional figures are written to disk only when requested.
+  ggsave(file.path(out_dir, "alpha_correlations.png"),
+         correlation_heatmap(alpha_correlations, "Diversity", "Spearman rho"),
+         width = 8, height = 3.7, dpi = 200)
+  detection_model_data <- taxon_detection_metrics %>%
+    mutate(Detected_by_ONT = as.integer(Detection == "Shared"),
+           Rank = rank_factor(Rank), Marker = marker_factor(Marker),
+           Log_abundance = log10(Mean_relative_abundance)) %>%
+    filter(is.finite(Log_abundance)) %>%
+    group_by(Marker, Rank) %>%
+    filter(n_distinct(Detected_by_ONT) == 2L, n_distinct(Log_abundance) > 1L) %>%
+    ungroup()
+  
+  if (nrow(detection_model_data) > 0) {
+    probability_plot <- ggplot(detection_model_data, aes(Log_abundance, Detected_by_ONT,
+                                    colour = Marker, fill = Marker)) +
+      geom_smooth(method = "glm", method.args = list(family = binomial()),
+                  formula = y ~ x, se = TRUE, alpha = 0.12, linewidth = 0.9) +
+      facet_wrap(~ Rank, nrow = 1) +
+      scale_colour_manual(values = marker_colours) + scale_fill_manual(values = marker_colours) +
+      scale_x_continuous(labels = function(x) paste0(format(10^x, scientific = TRUE, trim = TRUE), "%")) +
+      scale_y_continuous(labels = scales::label_percent()) +
+      labs(x = "Mean relative abundance in Illumina (log scale)",
+           y = "Probability of recovery by Nanopore", colour = NULL, fill = NULL) + report_theme
+    ggsave(file.path(out_dir, "detection_probability.png"), probability_plot,
+           width = 9, height = 4.5, dpi = 200)
+  }
+
   depth_summary <- sequencing_depth %>%
     pivot_longer(c(Illumina, Nanopore), names_to = "Platform", values_to = "Reads") %>%
     group_by(Marker, Rank, Platform) %>%
     summarise(Samples = n(), Minimum = min(Reads), Q25 = quantile(Reads, 0.25),
               Median = median(Reads), Mean = mean(Reads), Maximum = max(Reads), .groups = "drop")
-  exports <- list(dataset_summary = summary_ps, read_assignment = read_assignment,
+  exports <- list(dataset_summary = summary_ps, workflow_overview = workflow_overview,
+                  paired_yield = paired_yield, yield_summary = yield_summary,
+                  read_assignment = read_assignment, feature_assignment = feature_assignment,
+                  assignment_pairs = assignment_pairs, assignment_summary = assignment_summary,
                   assignment_differences = assignment_differences, taxonomic_overlap = taxonomic_overlap,
                   taxonomic_overlap_details = taxonomic_overlap_details,
                   taxon_detection_metrics = taxon_detection_metrics,
@@ -755,7 +897,7 @@ if (isTRUE(params$export_supplementary)) {
     pivot_longer(c(Illumina, Nanopore), names_to = "Platform", values_to = "Reads") %>%
     mutate(Marker = marker_factor(Marker), Rank = rank_factor(Rank), Platform = platform_factor(Platform)) %>%
     ggplot(aes(Platform, Reads, fill = Platform)) + geom_boxplot(outlier.shape = NA) +
-    geom_jitter(width = 0.12, alpha = 0.4, size = 1) + facet_grid(Rank ~ Marker) +
+    geom_point(position = position_jitter(width = 0.12, height = 0, seed = 10401), alpha = 0.4, size = 1) + facet_grid(Rank ~ Marker) +
     scale_y_log10(labels = scales::label_comma()) + scale_fill_manual(values = platform_colours) +
     labs(x = NULL, y = "Taxonomically assigned reads", fill = NULL) + report_theme
   ggsave(file.path(out_dir, "assigned_read_depth.png"), depth_plot, width = 10, height = 5, dpi = 200)
@@ -767,7 +909,7 @@ if (isTRUE(params$export_supplementary)) {
       depths <- unique(round(exp(seq(log(1), log(total), length.out = 40))))
       depths <- pmin(depths, total)
       tibble(Sample = rownames(mat)[i], Reads = depths,
-             Richness = vapply(depths, function(d) as.numeric(vegan::rarefy(counts, sample = d)), numeric(1)))
+             Richness = vapply(depths, function(d) if (ncol(counts) == 1L) 1 else as.numeric(vegan::rarefy(counts, sample = d)), numeric(1)))
     })
   }
   rarefaction_results <- map_communities(function(x, m, rank) {
